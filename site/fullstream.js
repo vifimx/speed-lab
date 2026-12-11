@@ -43,9 +43,8 @@ window.createFullstreamSettings = function(groupFor, api) {
       for (const [value, text] of Object.entries(modes)) el.add(new Option(text,value));
     } else {
       el.type = "number"; el.min = "0"; el.step = String(1 / scale);
-      el.required = !id.startsWith("gap");
+      el.required = true;
       if (id === "factor") { el.min = "1"; el.max = "4"; }
-      if (id.startsWith("gap")) el.placeholder = "跟随参考延时";
     }
     const meta = node("small", "", "tuning-meta");
     meta.id = el.id + "-values";
@@ -61,7 +60,86 @@ window.createFullstreamSettings = function(groupFor, api) {
   const queueInfo = node("p","","tuning-help");
   inputs.get("fq_limit").meta.after(queueInfo);
   const gaps = group("副本发送间隔");
-  [2,3,4].forEach(n=>field(gaps,"gap"+n+"_us",n+" 倍相邻副本间隔（ms）","留空跟随 Skyline 的冗余延时，填 0 为立即发送。副本依次在间隔的 1、2、3 倍发出，按总倍数取需要的份数。","参考延时 10 ms 时默认分别取 10、3、1 ms。",1000));
+  const gapIntro = node("p", "正在读取参考延时…", "tuning-note");
+  gaps.append(gapIntro);
+  for (const factor of [2,3,4]) addGapEditor(factor);
+
+  function addGapEditor(factor) {
+    const id = "gap"+factor+"_us";
+    const row = node("div", "", "tuning-row gap-row");
+    const left = node("div"), right = node("div");
+    const label = node("label", factor+" 倍 · 原包 + "+(factor-1)+" 个副本");
+    const usage = node("small","","gap-usage");
+    const select = node("select");
+    select.id = "fullstream-"+id;
+    select.disabled = true;
+    label.htmlFor = select.id;
+    const inherit = new Option("跟随参考延时", "inherit");
+    select.add(inherit);
+    select.add(new Option("立即发送（0 ms）","immediate"));
+    select.add(new Option("自定义间隔","custom"));
+    const custom = node("label","相邻两次发送间隔（毫秒）","gap-custom");
+    const number = node("input");
+    number.type="number"; number.min="0.001"; number.step="0.001";
+    number.max=String(Math.floor(0xffffffff/3)/1000);
+    number.inputMode="decimal";
+    custom.append(number); custom.hidden=true; number.disabled=true;
+    const meta = node("small","","tuning-meta");
+    meta.id=select.id+"-values";
+    select.setAttribute("aria-describedby",meta.id);
+    const preview=node("div","","gap-preview");
+    const caption=node("small","本档发送预览","tuning-help");
+    const times=node("ol","","gap-timeline");
+    times.setAttribute("aria-label","各包相对原包的计划发送时间");
+    preview.append(caption,times);
+    left.append(label,usage);
+    right.append(select,custom,preview,meta);
+    row.append(left,right); gaps.append(row);
+
+    function read() {
+      if(select.value==="inherit") return null;
+      if(select.value==="immediate") return 0;
+      return number.validity.valid ? Math.round(number.valueAsNumber*1000) : NaN;
+    }
+    function display(value) {
+      select.value=value == null ? "inherit" : value===0 ? "immediate" : "custom";
+      number.value=value>0 ? value/1000 : "";
+    }
+    function previewTimes() {
+      if(!latest)return;
+      const active=select.value==="custom";
+      custom.hidden=!active; number.disabled=!active; number.required=active;
+      const v=read();
+      const us=v===null ? inheritedUs(latest.reference_us,factor) : v;
+      const valid=Number.isFinite(us);
+      caption.textContent=valid ? "本档发送预览 · 相对原包" : "请输入大于 0 的间隔，最小步长 0.001 ms。";
+      const signature=valid ? String(us) : "invalid";
+      if(times.dataset.gap===signature)return;
+      times.dataset.gap=signature;
+      times.replaceChildren();
+      if(valid) for(let index=0; index<factor; index++){
+        const step=node("li");
+        step.append(node("small",index ? "副本 "+index : "原包"),node("strong",(index*us/1000)+" ms"));
+        times.append(step);
+      }
+    }
+    function refreshGap(data) {
+      const {mode,factor:limit}=data.live;
+      const current=data.enabled && mode==="fixed" && limit===factor;
+      usage.textContent=current ? "当前使用" : data.enabled && mode==="auto" && limit>=factor ?
+        "自动模式升到此档时使用" : "备用档";
+      usage.classList.toggle("gap-current",current);
+      inherit.textContent="跟随参考延时（"+inheritedUs(data.reference_us,factor)/1000+" ms）";
+      previewTimes();
+    }
+    select.addEventListener("input",()=>{
+      if(select.value==="custom" && number.value==="" && latest)
+        number.value=Math.max(1,inheritedUs(latest.reference_us,factor))/1000;
+      previewTimes();
+    });
+    number.addEventListener("input",previewTimes);
+    inputs.set(id,{el:select,meta,scale:1000,read,display,refreshGap});
+  }
   const auto = group("自动模式的升降倍规则");
   const autoState = node("small", "", "tuning-summary-value");
   auto.querySelector("summary").append(autoState);
@@ -82,8 +160,11 @@ window.createFullstreamSettings = function(groupFor, api) {
   function gapUs(data, factor) {
     const override = data.live["gap"+factor+"_us"];
     if (override != null) return override;
-    if (factor === 2) return data.reference_us;
-    const gap = Math.floor(data.reference_us / (factor === 3 ? 3 : 6));
+    return inheritedUs(data.reference_us, factor);
+  }
+  function inheritedUs(reference, factor) {
+    if (factor === 2) return reference;
+    const gap = Math.floor(reference / (factor === 3 ? 3 : 6));
     return gap >= 1000 ? Math.floor(gap / 1000) * 1000 : gap;
   }
   function format(id, value, scale) {
@@ -97,8 +178,8 @@ window.createFullstreamSettings = function(groupFor, api) {
   }
   function values() {
     const result = {};
-    for (const [id,{el,scale}] of inputs)
-      result[id] = id === "mode" ? el.value : el.value === "" ? null : Math.round(el.valueAsNumber * scale);
+    for (const [id,{el,scale,read}] of inputs)
+      result[id] = read ? read() : id === "mode" ? el.value : el.value === "" ? null : Math.round(el.valueAsNumber * scale);
     return result;
   }
   function changed() {
@@ -123,14 +204,17 @@ window.createFullstreamSettings = function(groupFor, api) {
       const value = data.live[id];
       if (!keep) {
         r.base = value;
-        r.el.value = value == null ? "" : id === "mode" ? value : value/r.scale;
+        if (r.display) r.display(value);
+        else r.el.value = value == null ? "" : id === "mode" ? value : value/r.scale;
       }
       if (id === "fq_limit") r.el.max = String(data.fq_max);
+      if (r.refreshGap) r.refreshGap(data);
       let live = format(id,value,r.scale);
       if (id.startsWith("gap") && value == null) live += "（"+gapUs(data,Number(id[3]))/1000+" ms）";
       r.meta.textContent = "运行值　"+live+"\n已保存　"+format(id,data.saved[id],r.scale);
     }
     const {mode,factor} = data.live;
+    gapIntro.textContent = "每档独立。固定模式只需调整数据包当前使用的一档。跟随当前 "+data.reference_us/1000+" ms 参考延时会自动换算；立即发送会把该档所有副本安排在 0 ms。";
     autoState.textContent = data.enabled && mode === "auto" ? "当前已启用" : "切换到自动模式并开启冗余后生效";
     const details = ["参考延时 "+data.reference_us/1000+" ms"];
     if (!data.enabled) details.unshift("总开关已关，冗余策略暂停");
@@ -160,7 +244,9 @@ window.createFullstreamSettings = function(groupFor, api) {
   async function apply(key) {
     if (!changed().length) return;
     try {
-      const response=await api(endpoint,{method:"POST",headers:{"Content-Type":"application/json","X-Tuning-Key":key},body:JSON.stringify({revision,values:values()})});
+      const draft=values();
+      if(Object.values(draft).some(Number.isNaN))throw Error("请检查自定义发送间隔。");
+      const response=await api(endpoint,{method:"POST",headers:{"Content-Type":"application/json","X-Tuning-Key":key},body:JSON.stringify({revision,values:draft})});
       render(response,true);
     } catch(err) {
       if (err.status===409) conflict=true;

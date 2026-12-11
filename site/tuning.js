@@ -41,10 +41,8 @@ document.addEventListener("DOMContentLoaded", () => {
     const rows=changes();
     const editedInputs=[...rows.map(([,r])=>r.input),...copies.changed().map(([,r])=>r.el)];
     const count=editedInputs.length;
-    const edited=new Set(editedInputs);
-    for(const input of form.querySelectorAll(".tuning-row input,.tuning-row select")){
-      input.closest(".tuning-row").classList.toggle("is-edited",edited.has(input));
-    }
+    const editedRows=new Set(editedInputs.map(input=>input.closest(".tuning-row")));
+    for(const row of form.querySelectorAll(".tuning-row"))row.classList.toggle("is-edited",editedRows.has(row));
     for(const group of groups.values()){
       const pending=editedInputs.filter(input=>group.contains(input)).length;
       const summary=group.querySelector("summary");
