@@ -11,7 +11,9 @@ window.createFullstreamSettings = function(groupFor, api) {
   const info = node("p","","tuning-note");
   info.dataset.info = "";
   const base = node("div");
-  block.append(info,base);
+  const traffic=node("p","","tuning-note");
+  traffic.id="fullstream-traffic";
+  block.append(info,traffic,base);
   const inputs = new Map();
   const modes = {original:"原版首段", fixed:"全程固定", auto:"按连接自动升降"};
   const endpoint = "/settings-api/skyline?view=multicopy";
@@ -217,6 +219,7 @@ window.createFullstreamSettings = function(groupFor, api) {
     const keep = latest && changed().length && !reset;
     if (!keep) { revision = data.revision; conflict = false; }
     else if (revision !== data.revision) conflict = true;
+    showLevels(data,latest);
     latest = data;
     stale = false;
     for (const [id,r] of inputs) {
@@ -254,6 +257,20 @@ window.createFullstreamSettings = function(groupFor, api) {
     queueInfo.textContent = data.queues+" 个配置的 fq 叶队列，每队列总容量 "+data.fq_max+" 包。网卡"+(data.max_channels?"当前 "+data.live.channels+" 对，最多 "+data.max_channels+" 对。":"未报告可调队列数。");
     for (const {el} of inputs.values()) el.disabled=false;
     inputs.get("channels").el.disabled=!data.max_channels;
+  }
+
+  function showLevels(data,previous) {
+    const counts=data.level_bytes;
+    traffic.hidden=!counts;
+    if(!counts)return;
+    const delta=previous?.level_bytes && previous.program===data.program &&
+      data.level_clock>previous.level_clock;
+    const rows=Object.entries(counts).map(([factor,bytes])=>
+      [factor,Math.max(0,bytes-(delta ? previous.level_bytes[factor]||0 : 0))]).filter(([,bytes])=>bytes);
+    const total=rows.reduce((sum,[,bytes])=>sum+bytes,0);
+    const span=delta?"最近 "+Math.round(data.level_clock-previous.level_clock)+" 秒":"本次程序加载以来";
+    const distribution=rows.map(([factor,bytes])=>factor+" 倍 "+(100*bytes/total).toFixed(1)+"%").join("，");
+    traffic.textContent=span+(total?"实际使用　"+distribution+"。按全机符合条件的 TCP 发送字节计，含重传，副本另计。":"没有符合条件的 TCP 数据。");
   }
 
   async function refresh(reset) {
