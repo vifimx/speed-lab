@@ -1,0 +1,13 @@
+__pycache__/
+*.pyc
+.env
+*.env
+*.key
+*.pem
+*.htpasswd
+*.jsonl
+*.har
+*.pcap*
+*.log
+.venv/
+node_modules/

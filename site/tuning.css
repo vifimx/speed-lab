@@ -1,0 +1,7 @@
+.tuning{margin-top:1rem;border-top:1px solid var(--line);padding-top:.8rem}.tuning summary{cursor:pointer;font-weight:650}
+.tuning-note,.tuning-help,.tuning-meta,.tuning code{font-size:.86rem;color:var(--muted);overflow-wrap:anywhere}
+.tuning-group{margin:.5rem 0;padding:.65rem .8rem;border:1px solid var(--line);border-radius:8px}
+.tuning-row{display:grid;grid-template-columns:minmax(0,1.65fr) minmax(9rem,1fr);gap:.3rem 1rem;margin:0;padding:.75rem 0;border-top:1px solid var(--line);align-items:start}
+.tuning-group summary{margin-bottom:.4rem}.tuning-row label{font-weight:600}.tuning-row code,.tuning-row small{display:block}.tuning-row .tuning-help{margin:.18rem 0 0}.tuning-row input,.tuning-row select{width:100%;box-sizing:border-box}.tuning-row select[multiple]{min-height:6rem}
+.tuning-actions{display:flex;gap:.6rem;align-items:end;flex-wrap:wrap}.tuning-meta{font-variant-numeric:tabular-nums}.tuning form{display:block}
+@media(max-width:560px){.tuning-row{grid-template-columns:1fr}.tuning-actions label{width:100%}}

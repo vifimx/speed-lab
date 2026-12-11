@@ -1,0 +1,13 @@
+[Unit]
+Description=Restore saved speed site network interface settings
+Wants=network-online.target
+After=network-online.target systemd-sysctl.service vps-apply-fq.service
+Before=skyline-speederd.service
+ConditionPathExists=|/var/lib/speed-tuning/nic.json
+ConditionPathExists=|/etc/sysctl.d/99-zz-speed-tuning.conf
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -B /usr/local/lib/speed-tuning/linux_controls.py
+NoNewPrivileges=true
+[Install]
+WantedBy=multi-user.target

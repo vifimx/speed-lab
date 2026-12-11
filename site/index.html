@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VPS · 网络测速</title>
+<link rel="stylesheet" href="/diagnostics.css">
+<script src="/transports.js" defer></script>
+<script src="/telemetry.js?v=tcp-window-1" defer></script>
+<script src="/diagnostics.js?v=remember-settings-1" defer></script>
+<link rel="stylesheet" href="/tuning.css">
+<script defer src="/tuning.js"></script>
+<script defer src="/fullstream.js?v=1"></script>
+<main>
+  <header class="heading">
+    <div><h1>VPS 网络测速</h1></div>
+    <a href="#method">查看测试和指标说明</a>
+  </header>
+  <section>
+    <h2>测试设置</h2>
+    <form id="controls">
+      <label>测速方式<select id="mode"><option value="parallel">并发下载</option><option value="single">单请求连续下载</option><option value="timed">定时持续测速</option><option value="stability">空载稳定性</option></select></label>
+      <label>传输协议<select id="transport" aria-describedby="transport-help"><option value="auto">HTTP/2 或 1.1（自动）</option><option value="h2">HTTP/2 · TCP</option><option value="h3">HTTP/3 · QUIC</option><option value="ws">WebSocket · TCP</option></select></label>
+      <label>并发请求数<input id="workers" type="number" min="1" value="4" required></label>
+      <label><span id="amount-label">每方向 MiB</span><input id="amount" type="number" min="0.0009765625" step="any" value="96" required></label>
+      <label>下载分块 MiB<input id="chunk" type="number" min="0.0009765625" step="any" value="16" required></label>
+      <label>上传分块 MiB<input id="upload-chunk" type="number" min="0.0009765625" step="any" value="4" required></label>
+      <label>每方向最长时长（秒）<input id="duration" type="number" min="1" value="150" required></label>
+      <label>无数据停顿超时（秒）<input id="timeout" type="number" min="1" value="25" required></label>
+      <label>延迟探针间隔（毫秒）<input id="interval" type="number" min="100" value="450" required></label>
+      <label class="check"><input id="upload" type="checkbox">加测上传</label>
+      <div class="actions"><button type="submit">开始测试</button><button type="button" id="stop" disabled>停止</button></div>
+    </form>
+    <p id="transport-help"></p>
+    <p><strong>本轮实际协议</strong> <output id="transport-result" aria-live="polite">尚未测速</output></p>
+    <p id="policy"></p>
+    <p id="message" role="status">开始后测量空载、网页样本和下载。可单独测网页加载。</p>
+  <details id="server-tuning" class="tuning">
+  <summary>服务器传输设置</summary>
+  <p id="tuning-info" class="tuning-note">展开后读取测速服务器当前配置。</p>
+  <p class="tuning-note">修改会影响这台 VPS 的连接。Linux 和网卡项显示“系统管理”时，网站尚未设置启动覆盖值。填写并保存后开机自动应用。</p>
+  <form id="tuning-form" autocomplete="off">
+    <div id="tuning-groups"></div>
+    <div class="tuning-actions">
+      <label>管理密钥<input id="tuning-key" type="password" autocomplete="off" spellcheck="false"></label>
+      <button id="tuning-save" type="submit" disabled>保存并应用</button>
+      <button id="tuning-refresh" type="button">重新载入</button>
+    </div>
+    <p role="status" aria-live="polite" id="tuning-status"></p>
+  </form>
+</details>
+</section>
+  <section>
+    <div class="row"><h2>网页加载</h2><button type="button" id="page-only">只测网页</button></div>
+    <div id="page-info" class="table-wrap"></div>
+    <p>当前页来自浏览器 Navigation Timing。网页样本以同源 iframe 实际加载 HTML、CSS、脚本和 128 KiB 图像，会发起新的资源请求，可能复用连接。用于对比到本 VPS 的打开速度。</p>
+    <div id="frame"></div>
+  </section>
+  <section>
+    <h2>吞吐与延迟</h2>
+    <div id="summary" class="table-wrap"></div>
+    <div id="phases" class="table-wrap"></div>
+    <div class="row"><h3>吞吐 · Mbps</h3><div class="legend"><span class="down">下载</span><span class="up">上传</span></div></div>
+    <canvas id="speed-plot" aria-label="每秒吞吐曲线" role="img"></canvas>
+    <p id="speed-plot-detail" class="chart-detail">指向图表查看采样点</p>
+    <div class="row"><h3>HTTP 往返 · ms</h3><div class="legend"><span class="idle">空载</span><span class="down">下载</span><span class="up">上传</span><span class="recovery">恢复</span></div></div>
+    <canvas id="ping-plot" aria-label="各阶段 HTTP 往返延迟曲线" role="img"></canvas>
+    <p id="ping-plot-detail" class="chart-detail">底部红色短线是探针超时或失败，曲线在这里断开</p>
+    <p>测速时优先用独立 WebSocket 连接测往返延迟，连不上时会标记为 HTTP 探针，后者可能跟数据请求一起排队。P95 和抖动使用成功的探针，超时另外计数。吞吐曲线每约 1 秒采样。</p>
+  </section>
+  <section>
+    <div class="row"><h2>服务端与连接状态</h2><button type="button" id="server-only">刷新服务器状态</button></div>
+    <div id="server" class="table-wrap">开始测速后采样。</div>
+    <p id="server-note"></p>
+    <h3>测速期间监控</h3>
+    <label>查看记录 <select id="monitor-history"></select></label>
+    <p id="monitor-summary" role="status">开始测速后自动采样。</p>
+    <div id="monitor-advice" aria-label="本轮调参建议"></div>
+    <details id="monitor-plot-section"><summary>指标趋势</summary>
+      <label>绘图指标 <select id="monitor-metric"></select></label>
+      <canvas id="monitor-plot" role="img" aria-label="系统指标趋势"></canvas>
+      <p id="monitor-plot-detail" class="chart-detail">轻触或指向采样点查看阶段与数值。</p>
+    </details>
+    <details id="monitor-data-section"><summary>逐次采样与指标口径</summary>
+      <p>约每 2 秒采样。网卡、CPU、内存、内核积压和整机重传包含其他业务。测速 TCP 数据取自本轮用过的连接。HTTP/3 使用 QUIC，TCP 专属指标留空。窗口与 RTT 优先显示本区间发送最多的连接，无新增发送时仍读取当前窗口。代表连接更换或缺少实测值时，曲线分段显示。可指向或轻触图表查看连接编号和采样情况。</p>
+      <p>时间为相对测速起点的秒数。速率取服务端两次计数之差，浏览器有效吞吐取邻近采样点。首点、跨阶段和间隔过长的区间不参与建议。最近 5 轮监控保存在当前浏览器，当前轮的完整数据可随测速结果导出。</p>
+      <div id="monitor-data" class="table-wrap"></div>
+    </details>
+    <details id="monitor-config-section"><summary>本轮配置快照与导出</summary>
+      <button type="button" id="monitor-download" disabled>导出所选监控记录</button>
+      <div id="monitor-config" class="table-wrap"></div>
+    </details>
+    <p>TCP 段计数来自整台 VPS，可能包含其它业务。单条探针的超时不能定位具体路由节点。浏览器报告 HTTP 协议，请求数和传输曲线用于排查应用层等待。</p>
+    <h3>本次测试参数</h3><div id="params" class="table-wrap"></div>
+    <details><summary>逐请求明细</summary><div id="requests" class="table-wrap"></div></details>
+    <button id="export" type="button" disabled>导出 JSON</button>
+  </section>
+  <section>
+    <h2>最近测速</h2>
+    <div id="recent" class="table-wrap"></div>
+    <p>记录只保存在这个浏览器，便于对比同一网络、相同流量下的协议差异。</p>
+  </section>
+  <section id="method">
+    <h2>如何选择测试</h2>
+    <dl>
+      <dt>并发下载</dt><dd>多个 HTTP 请求一起传输。适合看多个对象同时加载或下载器分段时的总吞吐。临近末尾才缩小分块。</dd>
+      <dt>单请求连续下载</dt><dd>用一个持续响应传完目标字节，适合对照普通浏览器文件下载，也能排除频繁切换分块的影响。</dd>
+      <dt>定时持续测速</dt><dd>按你设置的时长持续传输，达流量预算时提前结束。适合观察长时间传输是否掉速和延迟是否升高。</dd>
+      <dt>空载稳定性</dt><dd>只发小探针，连续观察延迟、抖动和超时。时长和探测间隔均可设。</dd>
+      <dt>只测网页</dt><dd>浏览器实际加载小网页及资源，记录首字节和加载完成。选项位于网页加载区域。</dd>
+      <dt>HTTP/2 或 1.1（自动）</dt><dd>普通 HTTPS 的 TCP 测速。浏览器和服务端通常会协商到 HTTP/2，兼容 HTTP/1.1。测试开始后按实际版本计量。浏览器网页无法强制协商到 HTTP/1.1。</dd>
+      <dt>HTTP/2、HTTP/3 与 WebSocket</dt><dd>HTTP/2 通过 TCP 复用请求。HTTP/3 通过 QUIC（UDP）复用请求。选择某个版本时，确认后才传输数据；中途切换会停止该轮并保留已完成数据。WebSocket 按独立连接传输，结果会显示握手使用的 HTTP 版本。</dd>
+      <dt>哪些数据受协议选项影响</dt><dd>该选项决定测速下载和上传的协议。网页加载样本按浏览器实际协议单独记录。延迟默认用独立 WebSocket 探针，HTTP/3 下载时它仍测的是同一台服务器上的 TCP 往返。</dd>
+      <dt>怎样看尾段掉速</dt><dd>每秒按实际收到数据的请求数采样，表格也列出底层连接数。HTTP/2 和 HTTP/3 的并发请求可以共用一条连接。浏览器协商到 HTTP/1.1 时，普通 HTTP 测试最多同时发起 6 路，避免把多余的排队请求当成有效并发。</dd>
+    </dl>
+  </section>
+</main>
+</html>

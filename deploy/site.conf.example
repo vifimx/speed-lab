@@ -1,0 +1,63 @@
+# Nginx server context. Include protocol-map.conf once in the http context.
+# Requires ngx_http_lua_module and ngx_http_auth_request_module.
+server {
+    listen 443 ssl;
+    listen 443 quic reuseport;
+    http2 on;
+    http3 on;
+    server_name speed.example.org;
+    ssl_certificate /etc/nginx/tls/fullchain.pem;
+    ssl_certificate_key /etc/nginx/tls/privkey.pem;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    root /www/wwwroot/desktop-speed/s;
+    index index.html;
+    include /etc/nginx/speed-lab/access-site.conf;
+    include /etc/nginx/speed-lab/protocol-nginx.conf;
+
+    location / {
+        try_files $uri $uri/ =404;
+        add_header Cache-Control "no-store" always;
+        add_header X-Content-Type-Options nosniff always;
+    }
+
+    location = /measure/ping {
+        try_files /measure/probe.txt =404;
+        add_header Cache-Control "no-store" always;
+        access_log off;
+    }
+
+    location ~ ^/measure/(run|end|down|up|status)$ {
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header Authorization "";
+        proxy_set_header Cookie "";
+        proxy_set_header X-Speed-Client $remote_addr;
+        proxy_set_header X-Speed-Peer-Port $remote_port;
+        proxy_set_header X-Speed-Origin $scheme://$host;
+        proxy_set_header X-Speed-Transport $speedlab_speed_transport;
+        add_header X-Speed-Protocol $speedlab_speed_transport always;
+        add_header X-Speed-Connection $connection always;
+        add_header Alt-Svc $speedlab_speed_data_alt always;
+        add_header Cache-Control "no-store" always;
+        client_max_body_size 0;
+        proxy_buffering off;
+        proxy_request_buffering off;
+        proxy_read_timeout 75s;
+        proxy_send_timeout 75s;
+        gzip off;
+        proxy_pass http://unix:/run/bt-desktop-speed/stream.sock;
+    }
+
+    # Enable only after configuring the optional management service.
+    location = /settings-api/skyline {
+        limit_except GET POST { deny all; }
+        client_max_body_size 16k;
+        proxy_http_version 1.1;
+        proxy_set_header Connection close;
+        proxy_set_header Authorization "";
+        proxy_set_header Cookie "";
+        proxy_read_timeout 280s;
+        proxy_pass http://unix:/run/speed-tuning.sock;
+        add_header Cache-Control "no-store" always;
+    }
+}

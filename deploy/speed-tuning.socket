@@ -1,0 +1,11 @@
+[Unit]
+Description=Speed site configuration socket
+[Socket]
+ListenStream=/run/speed-tuning.sock
+SocketUser=root
+SocketGroup=www
+SocketMode=0660
+Accept=yes
+MaxConnections=12
+[Install]
+WantedBy=sockets.target

@@ -1,0 +1,17 @@
+[Unit]
+Description=On-demand HTTP and WebSocket speed test
+Requires=bt-desktop-speed.socket
+After=bt-desktop-speed.socket
+
+[Service]
+User=www
+Group=www
+UMask=0007
+ExecStart=/usr/bin/python3 /www/server/desktop-speed/stream_server.py
+Restart=on-failure
+RestartSec=2
+TimeoutStopSec=8
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
