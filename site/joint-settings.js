@@ -5,10 +5,10 @@ window.createJointSettings = function(box,node,api) {
   box.append(node("p","算法按单流与并发分别记分。优先复用同线路、相近时段、速度与重传水平的高分配置，用折扣 UCB 探索相邻候选。均速和低速表现取自新确认的有效数据。","tuning-help"),state,active);
   const axes=["data_factors","retry_factors","data_gaps_ms","retry_gaps_ms"];
   const fieldspec=[
-    ["data_factors","普通包份数","含原包。输入一组整数，如 3,4,5，每次从中选一档。"],
-    ["retry_factors","重传包份数","单独学习 TCP 已发送过的数据。可试 3,5,6。"],
-    ["data_gaps_ms","普通包相邻间隔（ms）","例如 1,3,5。5 份、3 ms 表示计划在 0、3、6、9、12 ms 发送。"],
-    ["retry_gaps_ms","重传包相邻间隔（ms）","与普通包独立。即使份数相同也可设置不同间隔。只填一个值即可固定此项。"],
+    ["data_factors","普通包份数","含原包，范围 1～32 倍。输入一组整数，如 3,4,5，每次从中选一档。"],
+    ["retry_factors","重传包份数","范围 1～32 倍，单独用于 TCP 已发送过的数据。可试 3,5,6。"],
+    ["data_gaps_ms","普通包相邻间隔（ms）","范围 0～1000 ms，可精确到 0.001 ms。例如 1,3,5。5 份、3 ms 表示计划在 0、3、6、9、12 ms 发送。"],
+    ["retry_gaps_ms","重传包相邻间隔（ms）","范围 0～1000 ms，与普通包独立。即使份数相同也可设置不同间隔。只填一个值即可固定此项。"],
     ["epoch_s","每次评价时长（秒）","4～300，建议从 8 开始。窗口越长，短期波动影响越小。"],
     ["exploration_pct","尝试相邻配置的机会（%）","0～100，默认 15。设 0 会选已有记录中表现好的配置。"],
     ["floor_weight_pct","低速表现权重（%）","默认 15。其余权重给均速。低速表现使用本窗口每秒有效吞吐的 P10。"],
@@ -68,6 +68,7 @@ window.createJointSettings = function(box,node,api) {
   find.onclick=()=>history(false);more.onclick=()=>history(true);
   audit.addEventListener("toggle",()=>{if(audit.open)history(false);});
   filter.onkeydown=e=>{if(e.key==="Enter"){e.preventDefault();history(false);}};
+  const limits={epoch_s:[4,300],exploration_pct:[0,100],floor_weight_pct:[0,100],half_life_h:[1,8760],time_block_h:[1,24],retention_days:[0,3650],max_rows:[100,1000000]};
   for(const [key,title,help] of fieldspec){
     const row=node("div","","tuning-row"), left=node("div"),right=node("div");
     const label=node("label",title),meta=node("small","","tuning-meta");
@@ -75,7 +76,12 @@ window.createJointSettings = function(box,node,api) {
     label.htmlFor=el.id="joint-"+key;
     const desc=node("p",help,"tuning-help");desc.id=el.id+"-help";el.setAttribute("aria-describedby",desc.id);
     if(key==="ip_scope")for(const [v,s] of [["address","每个 IP"],["prefix","每个网段（IPv4 /24，IPv6 /56）"],["group","仅地区与运营商"]])el.add(new Option(s,v));
-    else if(![...axes,"timezone","routes","keep_rules"].includes(key)){el.type="number";el.step="1";el.required=true;}
+    else if(![...axes,"timezone","routes","keep_rules"].includes(key)){el.type="number";el.step="1";el.required=true;[el.min,el.max]=limits[key];}
+    if(axes.includes(key))el.addEventListener("input",()=>{
+      const a=el.value.trim().split(/[\s,，]+/).filter(Boolean).map(Number),factor=key.endsWith("factors");
+      const valid=a.length>0 && a.length<=32 && new Set(a).size===a.length && a.every(x=>Number.isFinite(x) && (factor?Number.isInteger(x)&&x>=1&&x<=32:x>=0&&x<=1000&&Math.abs(x*1000-Math.round(x*1000))<1e-6));
+      el.setCustomValidity(valid?"":factor?"请填写 1～32 的整数候选，用逗号或空格分开，最多 32 项且不重复。":"请填写 0～1000 ms 的候选，最多三位小数，最多 32 项且不重复。");
+    });
     left.append(label,desc);right.append(el,meta);row.append(left,right);controls.append(row);fields.set(key,{el,meta});
   }
   function display(k,v){if(k==="keep_rules")return (v||[]).map(r=>[r.peer,r.region,r.isp,r.days].join(" | ")).join("\n");return k==="routes"?v.map(r=>[r.cidr,r.region,r.isp].join(" | ")).join("\n"):Array.isArray(v)?v.join(", "):String(v);}
@@ -95,7 +101,7 @@ window.createJointSettings = function(box,node,api) {
     if(!base){state.textContent="服务器尚未安装联合学习扩展。";controls.hidden=true;audit.hidden=true;return;}
     controls.hidden=false;audit.hidden=false;
     for(const [k,{el,meta}] of fields){
-      if(reset)el.value=display(k,base[k]);
+      if(reset){el.value=display(k,base[k]);el.setCustomValidity("");}
       meta.textContent="已配置　"+(display(k,base[k])||"自动");el.disabled=!data.joint_supported;
     }
     const s=data.joint_status||{};
