@@ -184,7 +184,13 @@ class Request(BaseHTTPRequestHandler):
     def handle_api(self,write):
         compact = not write and self.path=="/settings-api/skyline?view=monitor"
         multi = self.path == "/settings-api/skyline?view=multicopy"
-        if not multi and not compact and self.path!="/settings-api/skyline":return self.reply(404,{"error":"未知接口"})
+        from urllib.parse import urlsplit, parse_qs
+        parsed = urlsplit(self.path)
+        try: query = parse_qs(parsed.query, max_num_fields=4)
+        except ValueError: return self.reply(400,{"error":"查询字段过多"})
+        history = not write and parsed.path == "/settings-api/skyline" and query.get("view") == ["joint-history"]
+        peer = write and self.path == "/settings-api/skyline?view=joint-peer"
+        if not peer and not history and not multi and not compact and self.path!="/settings-api/skyline":return self.reply(404,{"error":"未知接口"})
         try:
             if write:
                 if not ORIGIN or self.headers.get("Origin")!=ORIGIN or not hmac.compare_digest(self.headers.get("X-Tuning-Key","").encode(),KEY.read_bytes().strip()):
@@ -192,9 +198,9 @@ class Request(BaseHTTPRequestHandler):
                 size=int(self.headers.get("Content-Length","0"))
                 if self.headers.get_content_type()!="application/json" or not 0<size<=16384:raise ValueError("请求格式无效")
                 body=json.loads(self.rfile.read(size));assert isinstance(body,dict)
-            if multi:
+            if multi or history or peer:
                 from fullstream import request
-                status, result = request(body if write else None)
+                status, result = request(body if write else None, {k:query[k][0] for k in ('before','search','config_revision') if k in query} if history else None, peer=peer)
                 return self.reply(status, result)
             with (STATE/"lock").open("a+") as lock:
                 fcntl.flock(lock,fcntl.LOCK_EX)

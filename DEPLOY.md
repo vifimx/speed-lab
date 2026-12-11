@@ -49,3 +49,15 @@ systemctl enable speed-tuning-link.service
 **逐副本设置**需要支持 `sky_multi_v2` 的 TC 对象和控制器。填写普通数据、自动下限或重传倍率会展开对应档位，也可以手动选择中间档。每个副本的实际间隔等于固定毫秒数加上该连接平滑 RTT 的指定比例。固定间隔留空时继承基础值。举例来说，RTT 为 200 ms 时，两段分别填“3 ms + 2.5%”和“7 ms + 0%”，三份数据将计划在 0、8、15 ms 发出。预览中的 RTT 仅用于换算，服务器发送时读取连接上的测量值。
 
 “窗口与排队”显示网卡当前和最大收发队列对数，以及每个 fq 叶队列的容量。驱动缩减活动队列后可能保留已配置的叶队列。比较策略时，可在同一客户端交替进行单连接与四连接下载，每轮传输相同大小并等上一轮结束，再比较有效均速和后半程均速。
+
+## Joint learning controls
+
+Serve `site/joint-settings.js` alongside `fullstream.js` and deploy the matching
+`admin/api.py` and `admin/fullstream.py`. The optional Skyline joint worker and
+matching TC program provide the four independent candidate lists, local retention,
+context and per-connection readback. Settings writes continue to require same-origin
+requests and the tuning key. The site login also covers history and revision
+queries. Expand the joint-learning section to compare currently assigned counts
+and gaps with kernel-observed regular, retransmitted and protected bytes. Historical
+windows can be filtered by local region, operator or private peer identifier and
+expanded to inspect the settings used for that window.

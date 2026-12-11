@@ -15,7 +15,7 @@ window.createFullstreamSettings = function(groupFor, api) {
   traffic.id="fullstream-traffic";
   block.append(info,traffic,base);
   const inputs = new Map();
-  const modes = {original:"原版首段", fixed:"全程固定", auto:"按连接自动升降"};
+  const modes = {original:"原版首段", fixed:"全程固定", auto:"按连接自动升降", joint:"按线路联合学习"};
   const endpoint = "/settings-api/skyline?view=multicopy";
   let latest, revision, conflict = false, stale = false;
   function node(tag, text, cls) {
@@ -60,7 +60,7 @@ window.createFullstreamSettings = function(groupFor, api) {
     inputs.set(id, {el,meta,scale,read:id==="probe"?()=>Number(el.value):undefined});
   }
   field(base,"mode","冗余模式","首段沿用 Skyline 设置。固定模式作用于符合条件的整条 TCP 数据流。自动模式按连接观察重传及 RTT。","");
-  field(base,"factor","总倍数（含原包）","固定模式指定倍数，自动模式指定上限。1 表示数据包只发一份。","可以从 3 与 4 对照。");
+  field(base,"factor","总倍数（含原包）","固定模式指定倍数，按连接升降模式指定上限。联合学习使用下方四组候选。1 表示数据包只发一份。","可以从 3 与 4 对照。");
   field(base,"minimum","自动模式的最低倍数","新连接从这里起步。可与上限相同。遇到排队、样本太少或本地副本失败，保护机制仍可降到一倍。","先用 2 或 3 作对照。");
   field(base,"retrans_factor","重传数据包总倍数","0 表示跟随普通数据，1 表示重传只发一份。指定其他倍数时会使用该档独立的副本间隔。自动模式的保护机制优先。","先用 0 建立基线，再单独提高一档比较。");
   field(queue,"channels","网卡收发队列对数","网卡支持的 combined channels。在 mq 布局下影响可用的发送队列，单条流通常仍固定在一个队列。改变队列数可能短暂影响现有传输。","以设备当前值为基线。");
@@ -75,6 +75,8 @@ window.createFullstreamSettings = function(groupFor, api) {
   inputs.set("schedules",schedule);
   for (const id of ["factor","minimum","retrans_factor"])
     inputs.get(id).el.addEventListener("input",e=>schedule.choose(e.target.valueAsNumber,true));
+  const learning=window.createJointSettings(group("按线路联合学习与记录"),node,api);
+  inputs.set("learning",learning);
   const gaps = group("2～4 倍的基础间隔");
   const gapIntro = node("p", "正在读取参考延时…", "tuning-note");
   gaps.append(gapIntro);
@@ -199,8 +201,10 @@ window.createFullstreamSettings = function(groupFor, api) {
   }
   function values() {
     const result = {};
-    for (const [id,{el,scale,read}] of inputs)
+    for (const [id,{el,scale,read}] of inputs) {
+      if(id==="learning" && !latest?.live.learning)continue;
       result[id] = read ? read() : id === "mode" ? el.value : el.value === "" ? null : Math.round(el.valueAsNumber * scale);
+    }
     return result;
   }
   function changed() {
@@ -211,7 +215,7 @@ window.createFullstreamSettings = function(groupFor, api) {
   function summary(data) {
     const {mode,factor,minimum} = data.live;
     const policy = !data.enabled ? "冗余关闭" : mode === "fixed" ? "固定 "+factor+" 倍" :
-      mode === "auto" ? "自动 · "+minimum+"～"+factor+" 倍" : "首段冗余";
+      mode === "joint" ? "按线路联合学习" : mode === "auto" ? "自动 · "+minimum+"～"+factor+" 倍" : "首段冗余";
     return policy;
   }
 
@@ -224,7 +228,7 @@ window.createFullstreamSettings = function(groupFor, api) {
     stale = false;
     for (const [id,r] of inputs) {
       const value = data.live[id];
-      if (id === "schedules") {
+      if (id === "schedules" || id === "learning") {
         if (!keep) r.base=value;
         continue;
       }
@@ -242,11 +246,14 @@ window.createFullstreamSettings = function(groupFor, api) {
       r.meta.textContent = "运行值　"+live+"\n已保存　"+format(id,data.saved[id],r.scale);
     }
     const {mode,factor} = data.live;
+    inputs.get("mode").el.querySelector('option[value="joint"]').disabled=!data.joint_supported;
     schedule.sync(data,!keep);
+    learning.sync(data,!keep);
     gapIntro.textContent = "这三档支持统一的基础间隔。逐副本设置可覆盖基础间隔并叠加 RTT。当前参考延时 "+data.reference_us/1000+" ms。";
     autoState.textContent = data.enabled && mode === "auto" ? "当前已启用" : "切换到自动模式并开启冗余后生效";
     const details = ["参考延时 "+data.reference_us/1000+" ms"];
     if (!data.enabled) details.unshift("总开关已关，冗余策略暂停");
+    else if (mode === "joint") details.unshift("普通与重传独立学习，展开联合学习查看实际使用值");
     else if (mode === "auto") details.unshift("每条 TCP 连接独立升降倍数");
     else if (mode === "fixed" && factor > 1) {
       details.unshift("普通数据发 "+factor+" 份，重传"+(data.live.retrans_factor?"发 "+data.live.retrans_factor+" 份":"跟随普通数据"));
