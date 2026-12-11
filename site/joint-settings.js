@@ -12,6 +12,8 @@ window.createJointSettings = function(box,node,api) {
     ["epoch_s","每次评价时长（秒）","4～300，建议从 8 开始。窗口越长，短期波动影响越小。"],
     ["exploration_pct","尝试相邻配置的机会（%）","0～100，默认 15。设 0 会选已有记录中表现好的配置。"],
     ["floor_weight_pct","低速表现权重（%）","默认 15。其余权重给均速。低速表现使用本窗口每秒有效吞吐的 P10。"],
+    ["small_window_mib","单连接接收窗分档线（MiB）","默认 9。低于或等于此值时，与大接收窗分开学习。看的是服务器收到的窗口通告。"],
+    ["recovery_windows","保护后的观察窗口数","默认 2。发生新的保护后，在候选范围内暂用较保守的组合；0 表示省略额外观察期。内核退避仍然生效。"],
     ["half_life_h","历史样本权重减半时间（小时）","默认 12。时长越短，越容易跟随线路近期变化。"],
     ["time_block_h","时段分组宽度（小时）","1～24，默认每 3 小时一组。同行为时段的记录权重更高。"],
     ["timezone","时段使用的时区","例如 Asia/Shanghai。"],
@@ -56,7 +58,7 @@ window.createJointSettings = function(box,node,api) {
       for(const r of data.rows) {
         const a=JSON.parse(r.params);
         const item=entry(records,new Date(r.ts*1000).toLocaleString()+" · "+r.mbps+" Mbps · "+r.region+" "+r.isp,
-          "普通 "+tuple(a)+"。连接 "+(r.flow||"—")+"。每秒吞吐 P10 "+(r.p10??"—")+" Mbps。IP 标识 "+(r.peer||"按组")+"；"+(r.lanes===1?"单流":"并发")+"；TCP 重传字节 "+r.retrans+"%，RTT "+r.rtt+" ms，窗口/发送缓冲受限 "+r.limited+"%。决策前的吞吐档 "+(["<10","10～40","40～100","≥100"][r.speed_bin]||"—")+" Mbps、重传档 "+(["<2","2～10","10～30","≥30"][r.loss_bin]||"—")+"%。普通 / 重传 / 保护模式处理字节 "+[r.normal_bytes,r.retry_bytes,r.brake_bytes].join(" / ")+"。"+(r.usable?"参与学习。":"仅留作诊断。")+"配置版本 "+r.revision);
+          "普通 "+tuple(a)+"。连接 "+(r.flow||"—")+"。通告接收窗 "+(r.wnd?(r.wnd/1048576).toFixed(2)+" MiB":"—")+"，每秒吞吐 P10 "+(r.p10??"—")+" Mbps。IP 标识 "+(r.peer||"按组")+"；"+(r.lanes===1?"单流":"并发")+"；TCP 重传字节 "+r.retrans+"%，RTT "+r.rtt+" ms，窗口/发送缓冲受限 "+r.limited+"%。决策前的吞吐档 "+(["<10","10～40","40～100","≥100"][r.speed_bin]||"—")+" Mbps、重传档 "+(["<2","2～10","10～30","≥30"][r.loss_bin]||"—")+"%。普通 / 重传 / 保护模式处理字节 "+[r.normal_bytes,r.retry_bytes,r.brake_bytes].join(" / ")+"。"+(r.usable?"参与学习。":"仅留作诊断。")+"配置版本 "+r.revision);
         const show=node("button","查看当时的服务器设置"),details=node("pre");show.type="button";details.style.whiteSpace="pre-wrap";details.style.overflowWrap="anywhere";
         show.onclick=async()=>{show.disabled=true;try{const v=await api("/settings-api/skyline?view=joint-history&config_revision="+encodeURIComponent(r.revision));details.textContent=v.settings?JSON.stringify(v.settings,null,2):"该配置已过期。";}catch(e){details.textContent=e.message;}finally{show.disabled=false;}};
         item.append(show,details);
@@ -68,7 +70,7 @@ window.createJointSettings = function(box,node,api) {
   find.onclick=()=>history(false);more.onclick=()=>history(true);
   audit.addEventListener("toggle",()=>{if(audit.open)history(false);});
   filter.onkeydown=e=>{if(e.key==="Enter"){e.preventDefault();history(false);}};
-  const limits={epoch_s:[4,300],exploration_pct:[0,100],floor_weight_pct:[0,100],half_life_h:[1,8760],time_block_h:[1,24],retention_days:[0,3650],max_rows:[100,1000000]};
+  const limits={epoch_s:[4,300],exploration_pct:[0,100],floor_weight_pct:[0,100],small_window_mib:[1,256],recovery_windows:[0,16],half_life_h:[1,8760],time_block_h:[1,24],retention_days:[0,3650],max_rows:[100,1000000]};
   for(const [key,title,help] of fieldspec){
     const row=node("div","","tuning-row"), left=node("div"),right=node("div");
     const label=node("label",title),meta=node("small","","tuning-meta");
@@ -108,7 +110,7 @@ window.createJointSettings = function(box,node,api) {
     state.textContent=(!s.available?"学习服务未提供近期心跳":data.live.mode!=="joint"?"就绪，切换到「按线路联合学习」后启用":s.matches_settings&&s.mode==="joint"?"正在按线路学习":"等待学习服务读取新配置")+" · 已打开 "+(s.geo_databases||0)+" 个本地地址库。活动样本约每秒更新，展开的设置页每 15 秒刷新。";
     active.replaceChildren();
     for(const f of (data.enabled && data.live.mode==="joint" && s.mode==="joint" ? s.flows||[] : []))entry(active,(f.region||"?")+" "+(f.isp||"?")+" · "+f.lanes+" 条活跃流 · "+f.mbps+" Mbps",
-      "连接 "+(f.flow||"—")+"。本连接分配：普通 "+tuple(f.action)+"。本窗口已按该策略处理：普通 "+f.data_bytes+" 字节，重传 "+f.retry_bytes+" 字节，保护模式（1 份） "+f.brake_bytes+" 字节。数值为零表示该类还没有观测。IP 标识 "+(f.peer||"按组")+"。");
+      "连接 "+(f.flow||"—")+"。"+(f.recovering?"退避后观察期。":"")+"本次决策时接收窗 "+(f.wnd?(f.wnd/1048576).toFixed(2)+" MiB":"—")+"。本连接分配：普通 "+tuple(f.action)+"。本窗口已按该策略处理：普通 "+f.data_bytes+" 字节，重传 "+f.retry_bytes+" 字节，保护模式（1 份） "+f.brake_bytes+" 字节。数值为零表示该类还没有观测。IP 标识 "+(f.peer||"按组")+"。");
     if(!active.childElementCount)active.append(node("p","当前没有可展示的联合策略样本。联合模式下，连接在首个有效样本前普通和重传均发 1 份。","tuning-help"));
   }
   return {el:fields.get("data_factors").el,read,sync,equals:(a,b)=>!b||fieldspec.every(([k])=>JSON.stringify(a[k])===JSON.stringify(b[k]))};
