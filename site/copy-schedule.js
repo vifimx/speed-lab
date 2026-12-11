@@ -47,14 +47,15 @@ window.createCopySchedule = function(box, node, inherited) {
   function preview(){
     if(!shown || !status)return;
     const base=inherited(shown);
-    let elapsed=0;
+    let elapsedUs=0;
     const steps=rows(shown);
     for(const [i,row] of Array.from(list.children).entries()){
       const [us,bp]=steps[i];
-      const ms=us===null?base/1000:us/1000;
-      elapsed+=ms+Math.floor(rtt.valueAsNumber*1000*bp/10000)/1000;
-      const text=Number.isFinite(elapsed) ? "原包后约 "+Number(elapsed.toFixed(3))+" ms" : "请检查输入";
+      const rttUs=bp ? Math.floor(rtt.valueAsNumber*1000*bp/10000) : 0;
+      elapsedUs=Math.min(0xffffffff,elapsedUs+(us===null?base:us)+rttUs);
+      const text=Number.isFinite(elapsedUs) ? "原包后约 "+elapsedUs/1000+" ms" : "请检查输入";
       row.querySelector("output").textContent=text;
+      if(elapsedUs===0xffffffff)row.querySelector("output").append("（时间戳上限）");
       row.querySelector("input").placeholder="继承 "+base/1000+" ms";
     }
     meta.textContent="本档运行值　"+describe(status.live,shown)+"\n本档已保存　"+describe(status.saved,shown);
