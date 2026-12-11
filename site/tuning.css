@@ -5,3 +5,15 @@
 .tuning-group summary{margin-bottom:.4rem}.tuning-row label{font-weight:600}.tuning-row code,.tuning-row small{display:block}.tuning-row .tuning-help{margin:.18rem 0 0}.tuning-row input,.tuning-row select{width:100%;box-sizing:border-box}.tuning-row select[multiple]{min-height:6rem}
 .tuning-actions{display:flex;gap:.6rem;align-items:end;flex-wrap:wrap}.tuning-meta{font-variant-numeric:tabular-nums}.tuning form{display:block}
 @media(max-width:560px){.tuning-row{grid-template-columns:1fr}.tuning-actions label{width:100%}}
+
+.tuning-group > summary{margin:0;padding:.2rem 0}
+.tuning-group[open] > summary{margin-bottom:.45rem}
+.tuning-summary-value,.tuning-row .tuning-meta{display:block;font-size:.86rem;line-height:1.5;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.tuning-summary-value{margin-left:1.25rem;color:var(--muted);font-weight:400}
+.tuning-row .tuning-meta{margin-top:.35rem;white-space:pre-line;color:var(--muted)}
+.tuning-row .tuning-meta::first-line{color:var(--ink);font-weight:600}
+.tuning-row > div{min-width:0}
+
+.tuning-row.is-edited input,.tuning-row.is-edited select{border-color:var(--blue)}
+.tuning-pending{display:inline-block;margin-inline-start:.6rem;font-weight:500;color:var(--blue)}
+.tuning-row .tuning-advice > summary{padding:0;margin:.2rem 0;font-size:.86rem;color:var(--muted);font-weight:500}
