@@ -3,6 +3,8 @@ document.addEventListener("DOMContentLoaded", () => {
   const form = document.getElementById("tuning-form");
   const status = document.getElementById("tuning-status");
   const save = document.getElementById("tuning-save");
+  const key = document.getElementById("tuning-key");
+  window.addEventListener("pageshow", e=>{if(!e.persisted)key.value="";});
   const controls = new Map();
   const groups = new Map();
   let latest, revision, busy = false, conflict = false, stale = false, timer;
@@ -156,7 +158,6 @@ document.addEventListener("DOMContentLoaded", () => {
     e.preventDefault();
     if(busy||save.disabled)return;
     const edits=Object.fromEntries(changes().map(([k,r])=>[k,read(r)]));
-    const key=document.getElementById("tuning-key");
     if(!key.value){status.textContent="请输入管理密钥。";key.focus();return;}
     busy=true;save.disabled=true;form.inert=true;
     let applied="";
@@ -172,7 +173,7 @@ document.addEventListener("DOMContentLoaded", () => {
           render(data,true);
         }catch(err){if(err.status===409)conflict=true;throw err;}
       }
-      feedback();key.value="";
+      feedback();
       status.textContent="已保存并核对服务器运行值。";
       if(Object.keys(edits).length && ("redundancy.enabled" in edits || "redundancy.delay_ms" in edits || Object.keys(edits).some(k=>controls.get(k)?.f.apply==="restart"))) {
         try {await copies.refresh(false);}
