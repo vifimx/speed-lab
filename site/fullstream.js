@@ -1,6 +1,6 @@
 "use strict";
 window.createFullstreamSettings = function(groupFor, api) {
-  const block = groupFor("全程 TCP 冗余");
+  const block = groupFor("TCP 发包策略");
   block.id = "fullstream";
   const queue = groupFor("窗口与排队");
   const queueValue = node("small","正在读取 fq 容量","tuning-summary-value");
@@ -13,9 +13,28 @@ window.createFullstreamSettings = function(groupFor, api) {
   const base = node("div");
   const traffic=node("p","","tuning-note");
   traffic.id="fullstream-traffic";
-  block.append(info,traffic,base);
+  const strategy=document.createElement("select");
+  strategy.id="fullstream-strategy"; strategy.disabled=true;
+  const strategyLabel=node("label","选择发包方式");strategyLabel.htmlFor=strategy.id;
+  for(const [value,title] of [["one","手动 1 份 · 不发数据副本"],["two","手动 2 份 · 每个数据包一份副本"],
+    ["live","实时自动 · 普通包和重传包各自测试 1～2 份"],["original","仅复制首段"],["custom","自定义策略"]])
+    strategy.add(new Option(title,value));
+  const gate=node("div");gate.id="fullstream-gate";
+  const daemonFields=node("div");daemonFields.id="fullstream-daemon";
+  block.append(info,gate,strategyLabel,strategy,traffic,base);
+  const advanced=group("自定义倍率、间隔与调节门槛");
+  const inner=node("div");advanced.append(inner);
+  strategy.onchange=()=>{
+    if(!latest)return;
+    const plan={one:{mode:"fixed",factor:1,retrans_factor:0},two:{mode:"fixed",factor:2,retrans_factor:0},
+      live:{mode:"auto",minimum:rememberLive().minimum,factor:rememberLive().factor,retrans_factor:rememberLive().retrans_factor,probe:2},original:{mode:"original"}}[strategy.value];
+    if(plan) for(const [id,value] of Object.entries(plan))inputs.get(id).el.value=String(value);
+    else advanced.open=true;
+    updateForm();
+    strategy.dispatchEvent(new Event("input",{bubbles:true}));
+  };
   const inputs = new Map();
-  const modes = {original:"原版首段", fixed:"全程固定", auto:"按连接自动升降", joint:"按线路联合学习"};
+  const modes = {original:"原版首段", fixed:"全程固定", auto:"按连接自动升降"};
   const endpoint = "/settings-api/skyline?view=multicopy";
   let latest, revision, conflict = false, stale = false;
   function node(tag, text, cls) {
@@ -24,10 +43,10 @@ window.createFullstreamSettings = function(groupFor, api) {
     if (cls) item.className = cls;
     return item;
   }
-  function group(name) {
+  function group(name, parent=base) {
     const box = node("details", "", "tuning-group");
     box.append(node("summary", name));
-    base.append(box);
+    parent.append(box);
     return box;
   }
   function field(box, id, title, hint, fallback, scale = 1) {
@@ -44,8 +63,9 @@ window.createFullstreamSettings = function(groupFor, api) {
     if (id === "mode") {
       for (const [value, text] of Object.entries(modes)) el.add(new Option(text,value));
     } else if (id === "probe") {
-      el.add(new Option("按重传比例升降","0"));
-      el.add(new Option("探测相邻倍率的确认吞吐","1"));
+      el.add(new Option("实时 · 独立调倍率和间隔，计入流量成本","2"));
+      el.add(new Option("兼容 · 按重传比例升降","0"));
+      el.add(new Option("兼容 · 探测相邻倍率的确认吞吐","1"));
     } else {
       el.type = "number"; el.min = "0"; el.step = String(1 / scale);
       el.required = true;
@@ -59,25 +79,26 @@ window.createFullstreamSettings = function(groupFor, api) {
     box.append(row);
     inputs.set(id, {el,meta,scale,read:id==="probe"?()=>Number(el.value):undefined});
   }
-  field(base,"mode","冗余模式","首段沿用 Skyline 设置。固定模式作用于符合条件的整条 TCP 数据流。自动模式按连接观察重传及 RTT。","");
-  field(base,"factor","总倍数（含原包）","固定模式指定倍数，按连接升降模式指定上限。联合学习使用下方四组候选。1 表示数据包只发一份。","可以从 3 与 4 对照。");
-  field(base,"minimum","自动模式的最低倍数","新连接从这里起步。可与上限相同。遇到排队、样本太少或本地副本失败，保护机制仍可降到一倍。","先用 2 或 3 作对照。");
-  field(base,"retrans_factor","重传数据包总倍数","0 表示跟随普通数据，1 表示重传只发一份。指定其他倍数时会使用该档独立的副本间隔。自动模式的保护机制优先。","先用 0 建立基线，再单独提高一档比较。");
+  field(inner,"mode","冗余模式","首段沿用 Skyline 设置。固定模式作用于符合条件的整条 TCP 数据流。自动模式按连接观察重传及 RTT。","");
+  field(inner,"factor","总倍数（含原包）","固定模式指定倍数，自动模式指定上限。1 表示数据包只发一份。","建议先比较 1 份和 2 份。");
+  field(inner,"minimum","自动模式的最低倍数","新连接从这里起步。可与上限相同。遇到排队、样本太少或本地副本失败，保护机制仍可降到一倍。","建议从 1 份起步。");
+  field(inner,"retrans_factor","重传包份数或自动上限","固定模式填 0 跟随普通包。实时自动填 0 时共用普通包的上限，实际重传份数仍独立试探。填 1 可关闭重传副本。","先用 0 建立基线，再单独提高一档比较。");
   field(queue,"channels","网卡收发队列对数","网卡支持的 combined channels。在 mq 布局下影响可用的发送队列，单条流通常仍固定在一个队列。改变队列数可能短暂影响现有传输。","以设备当前值为基线。");
   field(queue,"fq_limit","fq 单流队列容量（包）","每个 fq 叶队列允许单条流等待的 skb 数，包含延时副本。过小可能使副本入队失败，过大可增加排队。网卡 txqueuelen 管理接口队列，守护设置中的 qdisc 开关负责检查队列类型。","可从 512 开始。");
   const queueInfo = node("p","","tuning-help");
   inputs.get("fq_limit").meta.after(queueInfo);
-  const profiles = group("逐副本间隔与 RTT 叠加");
+  advanced.after(daemonFields);
+  const profiles = group("手动发送间隔",inner);
   const schedule = window.createCopySchedule(profiles,node,n=>{
     const legacy=inputs.get("gap"+n+"_us");
     return legacy?.read() ?? inheritedUs(latest?.reference_us ?? 0,n);
   });
   inputs.set("schedules",schedule);
-  for (const id of ["factor","minimum","retrans_factor"])
-    inputs.get(id).el.addEventListener("input",e=>schedule.choose(e.target.valueAsNumber,true));
-  const learning=window.createJointSettings(group("按线路联合学习与记录"),node,api);
-  inputs.set("learning",learning);
-  const gaps = group("2～4 倍的基础间隔");
+  const gaps=node("div");
+  profiles.insertBefore(gaps,profiles.children[2]);
+  schedule.el.addEventListener("input",updateForm);
+  for(const id of ["factor","retrans_factor"])
+    inputs.get(id).el.addEventListener("change",e=>{if(e.target.valueAsNumber>=1)schedule.choose(e.target.valueAsNumber);updateForm();});
   const gapIntro = node("p", "正在读取参考延时…", "tuning-note");
   gaps.append(gapIntro);
   for (const factor of [2,3,4]) addGapEditor(factor);
@@ -159,19 +180,19 @@ window.createFullstreamSettings = function(groupFor, api) {
     number.addEventListener("input",previewTimes);
     inputs.set(id,{el:select,meta,scale:1000,read,display,refreshGap});
   }
-  const auto = group("自动模式的升降倍规则");
+  const auto = group("自动调节与保护条件",inner);
   const autoState = node("small", "", "tuning-summary-value");
   auto.querySelector("summary").append(autoState);
-  field(auto,"probe","自动调节算法","吞吐探测按已确认的 TCP 字节比较相邻倍率，观察至少 4 个平滑 RTT；只有比上一档快 5% 以上才保留试探档。重传比例参与选择试探方向。","可用固定倍数作对照。");
+  field(auto,"probe","自动调节算法","实时模式一次只改变普通包或重传包的一档。确认吞吐的增益要覆盖额外流量成本；排队、稀疏发送或本地复制失败时退回一份。","可用固定倍数作对照。");
   for (const [id,title,hint,def,scale] of [
-    ["low_bp","回落至一倍的重传比例（%）","低于此值时目标设为一倍，中间迟滞区保持当前倍数。","默认 1%。",100],
-    ["two_bp","两倍门槛（%）","重传增量占发送段增量达到门槛时，目标至少两倍。","默认 2%。",100],
-    ["three_bp","三倍门槛（%）","达到门槛时，目标至少三倍。","默认 8%。",100],
-    ["four_bp","四倍门槛（%）","达到门槛时目标四倍，之后每增加 4 个百分点，目标再加一倍，最高到自动上限。","默认 16%。",100],
+    ["low_bp","回落至一倍的重传比例（%）","重传很少时尝试减少副本。","默认 1%。",100],
+    ["two_bp","开始试加副本的重传比例（%）","达到此比例时，实时模式才考虑试加一份。","默认 2%。",100],
+    ["three_bp","较高重传门槛（%）","实时模式会加宽副本间隔。按比例升降模式以此作为三份门槛。","默认 8%。",100],
+    ["four_bp","高重传门槛（%）","实时模式会进一步加宽副本间隔。按比例升降模式以此作为四份门槛。","默认 16%。",100],
     ["sample_ms","最短评估间隔（ms）","每条连接有数据发出时评估。时间和段数都满足才更新。","默认 1000 ms。"],
     ["sparse_ms","稀疏流复核间隔（ms）","到期仍不满足最少段数，直接回落至一倍。","默认 4000 ms。"],
     ["min_segments","最少发送段数","每个评估窗口内至少观察多少个 TCP 数据段。","默认 16 段。"],
-    ["down_windows","降一级所需窗口数","连续低于当前等级的窗口达到此数才降一级。排队或本地失败可直接回落。","默认 3 个。"],
+    ["down_windows","试探冷却窗口数","实时模式完成比较后等待多少个观察窗口再试。按比例升降模式用此值延迟降档。","默认 3 个。"],
     ["rtt_percent","RTT 排队门槛（最低 RTT 的 %）","平滑 RTT 大于最低 RTT × 此比例 + 以下余量时，直接回落至一倍。","默认 150%。"],
     ["slack_us","RTT 额外余量（ms）","加在相对门槛上的绝对时间，给自然波动留空间。","默认 20 ms。",1000],
     ["backoff_ms","本地副本失败退避（ms）","副本提交失败后，这条连接在冷却期间只发送原包。","默认 10000 ms。"]
@@ -190,8 +211,8 @@ window.createFullstreamSettings = function(groupFor, api) {
   }
   function format(id, value, scale) {
     if (id === "mode") return modes[value] ?? "未知";
-    if (id === "probe") return value ? "探测确认吞吐" : "按重传比例";
-    if (id === "retrans_factor" && value === 0) return "跟随普通数据";
+    if (id === "probe") return ["按重传比例","探测确认吞吐","实时按速度与流量调节"][value] ?? "未知";
+    if (id === "retrans_factor" && value === 0) return "使用普通包设置";
     if (value == null) return id.startsWith("gap") ? "跟随参考延时" : "未设置";
     const unit = ["factor","minimum","retrans_factor"].includes(id) ? " 倍" : id === "channels" ? " 对" : id === "fq_limit" ? " 包" :
       id.endsWith("_us") || id.endsWith("_ms") ? " ms" :
@@ -199,23 +220,66 @@ window.createFullstreamSettings = function(groupFor, api) {
       id === "min_segments" ? " 段" : id === "down_windows" ? " 个窗口" : "";
     return value / scale + unit;
   }
+  function isRealtime(mode,probe) {
+    return mode==="auto" && (probe===2 || latest?.routes_enabled);
+  }
+  function rememberLive(){
+    const p=latest?.live;
+    return p && isRealtime(p.mode,p.probe)?p:{minimum:1,factor:2,retrans_factor:0};
+  }
+  function updateForm() {
+    if(!latest)return;
+    const mode=inputs.get("mode").el.value, factor=Number(inputs.get("factor").el.value);
+    const retry=Number(inputs.get("retrans_factor").el.value), probe=Number(inputs.get("probe").el.value);
+    const live=isRealtime(mode,probe), copying=mode!=="original";
+    auto.hidden=mode!=="auto";
+    profiles.hidden=!copying || live || (mode==="fixed" && Math.max(factor,retry)<=1);
+    const chosen=Number(schedule.el.value);
+    for(const n of [2,3,4]) inputs.get("gap"+n+"_us").el.closest(".tuning-row").hidden=n!==chosen;
+    for(const id of ["factor","minimum","retrans_factor"]){
+      const row=inputs.get(id).el.closest(".tuning-row");
+      row.hidden=!copying || (id==="minimum" && mode!=="auto");
+    }
+    const first=document.getElementById("tune-redundancy-first_kib");
+    if(first)first.closest(".tuning-row").hidden=mode!=="original";
+    for(const input of base.querySelectorAll("input,select")){
+      if(input.closest("[hidden]"))input.disabled=true;
+      else input.disabled=false;
+    }
+    const option=Array.from(strategy.options).find(o=>o.value==="live");
+    option.disabled=!latest.realtime_supported;
+    const p=rememberLive();
+    option.textContent="实时自动 · 普通 "+p.minimum+"～"+p.factor+" 份，重传最多 "+(p.retrans_factor||p.factor)+" 份";
+    inputs.get("factor").el.closest(".tuning-row").querySelector("label").textContent=mode==="auto"?"普通包份数上限":"普通包固定发送份数";
+    inputs.get("retrans_factor").el.closest(".tuning-row").querySelector("label").textContent=live?"重传包份数上限（0 共用普通包上限）":"重传包固定份数（0 跟随普通包）";
+    if(live && latest.routes_enabled)autoState.textContent="线路规则启用时使用实时调节";
+  }
+  inner.addEventListener("input",()=>{strategy.value="custom";updateForm();});
   function values() {
     const result = {};
-    for (const [id,{el,scale,read}] of inputs) {
-      if(id==="learning" && !latest?.live.learning)continue;
+    for (const [id,{el,scale,read}] of inputs)
       result[id] = read ? read() : id === "mode" ? el.value : el.value === "" ? null : Math.round(el.valueAsNumber * scale);
+    if(latest){
+      if(profiles.hidden){
+        result.schedules=latest.live.schedules;
+        for(const n of [2,3,4])result["gap"+n+"_us"]=latest.live["gap"+n+"_us"];
+      }
+      for(const [id,r] of inputs){
+        if(r.el.disabled && (Number.isNaN(result[id]) || result[id]===null && !id.startsWith("gap")))
+          result[id]=latest.live[id];
+      }
     }
     return result;
   }
   function changed() {
     if (!latest) return [];
     const draft = values();
-    return Array.from(inputs).filter(([id,r]) => r.el.validity.badInput || (r.equals ? !r.equals(draft[id],r.base) : draft[id] !== r.base));
+    return Array.from(inputs).filter(([id,r]) => (!r.el.disabled && r.el.validity.badInput) || (r.equals ? !r.equals(draft[id],r.base) : draft[id] !== r.base));
   }
   function summary(data) {
     const {mode,factor,minimum} = data.live;
     const policy = !data.enabled ? "冗余关闭" : mode === "fixed" ? "固定 "+factor+" 倍" :
-      mode === "joint" ? "按线路联合学习" : mode === "auto" ? "自动 · "+minimum+"～"+factor+" 倍" : "首段冗余";
+      mode === "auto" ? "自动 · "+minimum+"～"+factor+" 倍" : "首段冗余";
     return policy;
   }
 
@@ -228,7 +292,7 @@ window.createFullstreamSettings = function(groupFor, api) {
     stale = false;
     for (const [id,r] of inputs) {
       const value = data.live[id];
-      if (id === "schedules" || id === "learning") {
+      if (id === "schedules") {
         if (!keep) r.base=value;
         continue;
       }
@@ -246,24 +310,30 @@ window.createFullstreamSettings = function(groupFor, api) {
       r.meta.textContent = "运行值　"+live+"\n已保存　"+format(id,data.saved[id],r.scale);
     }
     const {mode,factor} = data.live;
-    inputs.get("mode").el.querySelector('option[value="joint"]').disabled=!data.joint_supported;
     schedule.sync(data,!keep);
-    learning.sync(data,!keep);
-    gapIntro.textContent = "这三档支持统一的基础间隔。逐副本设置可覆盖基础间隔并叠加 RTT。当前参考延时 "+data.reference_us/1000+" ms。";
+    gapIntro.textContent = "当前参考延时 "+data.reference_us/1000+" ms。下方显示所选档位的设置。";
     autoState.textContent = data.enabled && mode === "auto" ? "当前已启用" : "切换到自动模式并开启冗余后生效";
     const details = ["参考延时 "+data.reference_us/1000+" ms"];
     if (!data.enabled) details.unshift("总开关已关，冗余策略暂停");
-    else if (mode === "joint") details.unshift("普通与重传独立学习，展开联合学习查看实际使用值");
-    else if (mode === "auto") details.unshift("每条 TCP 连接独立升降倍数");
-    else if (mode === "fixed" && factor > 1) {
+    else if (isRealtime(mode,data.live.probe)) details.unshift("普通包与重传包分别试探，按确认速度和流量调整");
+    else if (mode === "auto") details.unshift("兼容自动模式 · 重传"+(data.live.retrans_factor?"固定 "+data.live.retrans_factor+" 份":"随普通包"));
+    else if (mode === "fixed") {
       details.unshift("普通数据发 "+factor+" 份，重传"+(data.live.retrans_factor?"发 "+data.live.retrans_factor+" 份":"跟随普通数据"));
     }
-    headline.textContent = summary(data);
+    if(data.routes_enabled && mode!=="original") details.push("线路规则可覆盖每条连接的起点");
+    headline.textContent = summary(data)+(data.routes_enabled && mode!=="original"?" · 默认":"");
     info.textContent = details.join(" · ")+" · "+new Date().toLocaleTimeString()+" 读取";
     queueValue.textContent = "fq 单流 "+data.live.fq_limit+" 包";
     queueInfo.textContent = data.queues+" 个配置的 fq 叶队列，每队列总容量 "+data.fq_max+" 包。网卡"+(data.max_channels?"当前 "+data.live.channels+" 对，最多 "+data.max_channels+" 对。":"未报告可调队列数。");
     for (const {el} of inputs.values()) el.disabled=false;
     inputs.get("channels").el.disabled=!data.max_channels;
+    strategy.disabled=false;
+    if(!keep){
+      const {retrans_factor:retry,probe}=data.live;
+      strategy.value=mode==="original"?"original":mode==="fixed"&&(retry===0||retry===factor)&&[1,2].includes(factor)?(factor===1?"one":"two"):
+        isRealtime(mode,probe)?"live":"custom";
+    }
+    updateForm();
   }
 
   function showLevels(data,previous) {
@@ -278,8 +348,24 @@ window.createFullstreamSettings = function(groupFor, api) {
     const span=delta?"最近 "+Math.round(data.level_clock-previous.level_clock)+" 秒":"本次程序加载以来";
     const distribution=rows.map(([factor,bytes])=>factor+" 倍 "+(100*bytes/total).toFixed(1)+"%").join("，");
     traffic.textContent=span+(total?"实际使用　"+distribution+"。按全机符合条件的 TCP 发送字节计，含重传，副本另计。":"没有符合条件的 TCP 数据。");
+    traffic.textContent+=describeRealtime(data,previous);
   }
 
+  function describeRealtime(data,previous){
+    const all=data.rt_totals;
+    if(!all || !isRealtime(data.live.mode,data.live.probe) || !data.enabled)return "";
+    const old=data.program===previous?.program?previous.rt_totals:{};
+    const delta=k=>Math.max(0,(all[k]||0)-(old?.[k]||0));
+    const describe=(prefix,name)=>{
+      const bytes=delta(prefix+"_bytes"), count=delta(prefix+"_copies");
+      if(!bytes)return name+"暂无样本";
+      return name+"平均 "+(1+delta(prefix+"_copy_bytes")/bytes).toFixed(2)+" 份"+
+        (count?"，副本计划间隔 "+(delta(prefix+"_gap_sum")/count/1000).toFixed(2)+" ms":"，未发副本");
+    };
+    const total=delta("data_bytes")+delta("retry_bytes");
+    const parallel=total && "parallel_bytes" in all ? " 同一对端有多条活跃传输的字节占 "+(100*delta("parallel_bytes")/total).toFixed(0)+"%。":"";
+    return " "+[describe("data","普通包"),describe("retry","重传包")].join("，")+"。"+parallel;
+  }
   async function refresh(reset) {
     try {
       const data=await api(endpoint);
@@ -297,7 +383,7 @@ window.createFullstreamSettings = function(groupFor, api) {
     if (!changed().length) return;
     try {
       const draft=values();
-      if(!schedule.valid()) throw Error("请检查各倍率的间隔和 RTT 比例，包含其他倍率中尚未保存的修改。");
+      if(!profiles.hidden && !schedule.valid()) throw Error("请检查各倍率的间隔和 RTT 比例，包含其他倍率中尚未保存的修改。");
       if(draft.mode==="auto" && draft.minimum>draft.factor) throw Error("自动最低倍数不能超过总倍数上限。");
       if(Object.values(draft).some(Number.isNaN))throw Error("请检查自定义发送间隔。");
       const response=await api(endpoint,{method:"POST",headers:{"Content-Type":"application/json","X-Tuning-Key":key},body:JSON.stringify({revision,values:draft})});
@@ -307,5 +393,5 @@ window.createFullstreamSettings = function(groupFor, api) {
       throw err;
     }
   }
-  return {refresh,apply,changed,blocked:()=>changed().length && (conflict||stale)};
+  return {refresh,apply,changed,updateForm,current:()=>latest,blocked:()=>changed().length && (conflict||stale)};
 };

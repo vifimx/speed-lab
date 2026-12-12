@@ -19,7 +19,9 @@ window.createCopySchedule = function(box, node, inherited) {
   const list=node("div");
   const single=node("p","一倍只发原包，没有副本间隔可设置。","tuning-help");
   single.hidden=true;
-  box.append(header,hint,sim,single,list);
+  const stepsBox=node("details","","tuning-group");
+  stepsBox.append(node("summary","逐个副本覆盖与 RTT 叠加"),hint,sim,list);
+  box.append(header,single,stepsBox);
   let drafts={}, shown=0, max=0, status;
   const equal=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
   function setMax(n){
@@ -71,6 +73,7 @@ window.createCopySchedule = function(box, node, inherited) {
   function draw(n){
     shown=n; select.value=String(n);list.replaceChildren();
     single.hidden=n!==1;
+    stepsBox.hidden=n===1;
     sim.hidden=n===1;
     for(const [i,pair] of rows(n).entries()){
       const row=node("div","","copy-step");

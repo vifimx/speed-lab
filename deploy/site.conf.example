@@ -51,7 +51,7 @@ server {
     # Enable only after configuring the optional management service.
     location = /settings-api/skyline {
         limit_except GET POST { deny all; }
-        client_max_body_size 16k;
+        client_max_body_size 256k;
         proxy_http_version 1.1;
         proxy_set_header Connection close;
         proxy_set_header Authorization "";

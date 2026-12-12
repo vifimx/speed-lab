@@ -36,3 +36,11 @@
 .copy-step label,#copy-preview-rtt{display:block}
 .copy-step input{width:100%;box-sizing:border-box}
 #copy-preview-rtt{max-width:9rem}
+
+.tuning [hidden]{display:none!important}
+#fullstream-strategy{width:100%;max-width:30rem}
+.route-rules{display:grid;gap:.7rem}.route-card{border:1px solid var(--line);border-radius:8px;padding:.65rem}
+.route-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,9rem),1fr));gap:.55rem;align-items:start}
+.route-fields input,.route-fields select{width:100%;min-width:0}.route-days{display:flex;flex-wrap:wrap;gap:.4rem}
+.route-days label{display:flex;flex-direction:row;align-items:center}.route-days input{width:auto}
+.route-actions{display:flex;flex-wrap:wrap;gap:.45rem;align-items:center;margin:.5rem 0}.route-result{display:block;white-space:pre-line}

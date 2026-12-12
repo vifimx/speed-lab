@@ -224,9 +224,9 @@ function render(r, details = false) {
   if (details) {
     const counts = (phase, key) => r.requests.filter(x=>x.phase===phase && x[key]).length;
     table("params",["方式","请求协议","探针","实际发起 / 设置并发","每方向 MiB","下载 / 上传分块 MiB","停顿超时 s","每方向时长 s","探针间隔 ms","加测上传","下载请求数","上传请求数","超时或错误","重新分配"],
-      [[modeNames[r.settings.mode],protocolLabel(r.settings.transport),[...new Set(r.pings.map(p=>p.transport))].join("、")||"—",
+      [[modeNames[r.settings.mode],r.settings.mode==="stability"?"—":protocolLabel(r.settings.transport),[...new Set(r.pings.map(p=>p.transport))].join("、")||"—",
         r.settings.mode==="stability"?"—":(r.settings.effectiveWorkers ?? "—")+" / "+r.settings.workers,
-        r.settings.bytes/MiB,r.settings.chunk/MiB+" / "+r.settings.uploadChunk/MiB,r.settings.timeout/1000,r.settings.duration,r.settings.interval,r.settings.upload?"是":"否",
+        r.settings.mode==="stability"?"—":r.settings.bytes/MiB,(r.settings.mode==="single"?"整次下载":r.settings.mode==="stability"?"—":r.settings.chunk/MiB)+" / "+(r.settings.upload?r.settings.uploadChunk/MiB:"—"),r.settings.mode==="stability"?"—":r.settings.timeout/1000,r.settings.duration,r.settings.interval,r.settings.upload?"是":"否",
         counts("down","phase"),counts("up","phase"),r.requests.filter(x=>x.error&&!x.redistributed).length,
         r.requests.filter(x=>x.redistributed).length]]);
     table("requests",["阶段","请求队列","开始 s","收到首批 ms","有效 KiB","耗时 ms","协议","连接 ID","结果"],
@@ -514,9 +514,10 @@ $("controls").addEventListener("submit",async event => {
   event.preventDefault();
   if (running || pageBusy) return;
   const mode=$("mode").value;
-  const settings = {mode,transport:$("transport").value,workers:mode==="single"?1:$("workers").valueAsNumber,bytes:Math.round($("amount").valueAsNumber*MiB),
-    chunk:Math.round($("chunk").valueAsNumber*MiB),timeout:$("timeout").valueAsNumber*1000,
-    uploadChunk:Math.round($("upload-chunk").valueAsNumber*MiB),
+  const passive=mode==="stability";
+  const settings = {mode,transport:$("transport").value,workers:passive?0:mode==="single"?1:$("workers").valueAsNumber,bytes:passive?0:Math.round($("amount").valueAsNumber*MiB),
+    chunk:passive?0:mode==="single"?Math.round($("amount").valueAsNumber*MiB):Math.round($("chunk").valueAsNumber*MiB),timeout:passive?0:$("timeout").valueAsNumber*1000,
+    uploadChunk:passive||!$("upload").checked?0:Math.round($("upload-chunk").valueAsNumber*MiB),
     duration:$("duration").valueAsNumber,interval:$("interval").valueAsNumber,upload:mode!=="stability"&&$("upload").checked};
   if (settings.bytes>policy.max_mib_per_direction*MiB || settings.workers>policy.max_workers ||
       settings.duration>policy.max_duration_seconds || (settings.upload&&settings.uploadChunk>policy.max_upload_chunk_mib*MiB)) {
@@ -605,7 +606,7 @@ $("controls").addEventListener("submit",async event => {
     serverMonitor.finish(r);
     remember(r);
     $("export").disabled = false;
-    lockUI(false); running = null;
+    running = null; lockUI(false);
   }
 });
 
@@ -641,6 +642,14 @@ showPages();
 serverMonitor.init();
 recentRuns();
 const restoredSettings=restoreTestSettings();
+$("upload").addEventListener("change",()=>$("mode").onchange());
+$("controls").addEventListener("change",()=>{
+  if(!running && [...$("controls").elements].every(input=>!input.willValidate || input.validity.valid))saveTestSettings();
+});
+$("controls").addEventListener("invalid",event=>{
+  const advanced=event.target.closest("details");
+  if(advanced)advanced.open=true;
+},true);
 fetch("/limits.json",{cache:"no-store"}).then(r=>r.json()).then(c=>{
   policy={...policy,...c};
   for(const [id,key] of Object.entries(settingLimits)) {
@@ -652,9 +661,15 @@ fetch("/limits.json",{cache:"no-store"}).then(r=>r.json()).then(c=>{
 }).catch(()=>{});
 $("mode").onchange=()=>{
   const mode=$("mode").value;
-  $("workers").readOnly=mode==="single";
-  for (const id of ["workers","amount","chunk","timeout","upload","upload-chunk","transport"]) $(id).disabled=mode==="stability";
-  $("amount-label").textContent=mode==="timed"?"每方向流量预算（MiB）":"每方向 MiB";
+  const transfer=mode!=="stability", single=mode==="single";
+  const visibility={workers:transfer&&!single,amount:transfer,chunk:transfer&&!single,timeout:transfer,
+    upload:transfer,"upload-chunk":transfer&&$("upload").checked,transport:transfer};
+  for(const [id,visible] of Object.entries(visibility)){
+    $(id).closest("label").hidden=!visible;
+    $(id).disabled=!visible||!!running;
+  }
+  $("duration-label").textContent=mode==="stability"?"观察时长（秒）":mode==="timed"?"每方向测试时长（秒）":"每方向最长时长（秒）";
+  $("amount-label").textContent=mode==="timed"?"每方向流量预算（MiB）":"每方向数据量（MiB）";
   $("transport").onchange();
 };
 $("transport").onchange=()=>{

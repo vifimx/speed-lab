@@ -46,18 +46,10 @@ systemctl enable speed-tuning-link.service
 
 将示例 Origin 替换为完整的实际 HTTPS 来源。页面读取运行值和持久值，写入时需要管理密钥。完整冗余策略通过本地套接字核对版本并回读。冲突时保留草稿，可重新载入。测试全局设置前记录原值，尽量在测速空闲时操作。发布仓库只包含代码、部署模板和生成的网页样本图片。
 
-**逐副本设置**需要支持 `sky_multi_v2` 的 TC 对象和控制器。填写普通数据、自动下限或重传倍率会展开对应档位，也可以手动选择中间档。每个副本的实际间隔等于固定毫秒数加上该连接平滑 RTT 的指定比例。固定间隔留空时继承基础值。举例来说，RTT 为 200 ms 时，两段分别填“3 ms + 2.5%”和“7 ms + 0%”，三份数据将计划在 0、8、15 ms 发出。预览中的 RTT 仅用于换算，服务器发送时读取连接上的测量值。
+**逐副本设置**需要支持 `sky_multi_v2` 的 TC 对象和控制器。在“自定义倍率、间隔与调节门槛”中选择档位，再设置统一间隔或逐副本覆盖。每个副本的实际间隔等于固定毫秒数加上该连接平滑 RTT 的指定比例。固定间隔留空时继承基础值。举例来说，RTT 为 200 ms 时，两段分别填“3 ms + 2.5%”和“7 ms + 0%”，三份数据将计划在 0、8、15 ms 发出。预览中的 RTT 仅用于换算，服务器发送时读取连接上的测量值。
 
 “窗口与排队”显示网卡当前和最大收发队列对数，以及每个 fq 叶队列的容量。驱动缩减活动队列后可能保留已配置的叶队列。比较策略时，可在同一客户端交替进行单连接与四连接下载，每轮传输相同大小并等上一轮结束，再比较有效均速和后半程均速。
 
-## Joint learning controls
+服务器传输设置提供手动一份、手动两份、实时自动及自定义模式。两个手动快捷项会把重传一起设为相同份数。参考延时和冗余总开关与发包策略显示在同一处，只有当前测速方式会用到的并发、分块和上传选项才可见。设置保存在当前浏览器中。
 
-Serve `site/joint-settings.js` alongside `fullstream.js` and deploy the matching
-`admin/api.py` and `admin/fullstream.py`. The optional Skyline joint worker and
-matching TC program provide the four independent candidate lists, local retention,
-context and per-connection readback. Settings writes continue to require same-origin
-requests and the tuning key. The site login also covers history and revision
-queries. Expand the joint-learning section to compare currently assigned counts
-and gaps with kernel-observed regular, retransmitted and protected bytes. Historical
-windows can be filtered by local region, operator or private peer identifier and
-expanded to inspect the settings used for that window.
+“地区、运营商与时段”需要 Skyline 的路由规则控制器。可直接填写默认、单地区、单运营商或组合规则，在每个范围内设置全天、跨午夜或嵌套时段。每项空白表示继承。预览使用本地库匹配输入的 IPv4/IPv6，列出继承顺序和每项来源。预览读草稿，保存用同一管理密钥，服务端回读后显示运行状态。已配置的规则按新连接生效，自动模式继续在全局上下限内调节。

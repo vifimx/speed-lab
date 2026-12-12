@@ -8,16 +8,21 @@ document.addEventListener("DOMContentLoaded", () => {
   const controls = new Map();
   const groups = new Map();
   let latest, revision, busy = false, conflict = false, stale = false, timer;
+  const container=document.getElementById("tuning-groups");
+  const advanced=el("details",undefined,"tuning-group");advanced.id="advanced-server-settings";
+  advanced.append(el("summary","高级服务器与网卡参数"));container.append(advanced);
   function groupFor(category) {
     if (!groups.has(category)) {
       const group = el("details",undefined,"tuning-group");
       group.append(el("summary",category));
       groups.set(category,group);
-      document.getElementById("tuning-groups").append(group);
+      if(category==="TCP 发包策略" || category==="地区、运营商与时段")container.insertBefore(group,advanced);
+      else advanced.append(group);
     }
     return groups.get(category);
   }
   const copies=window.createFullstreamSettings(groupFor,api);
+  const routes=window.createRouteSettings(groupFor("地区、运营商与时段"),api,feedback,copies.current);
   const same = (a,b) => JSON.stringify(a) === JSON.stringify(b);
   const show = v => v == null ? "系统管理" : Array.isArray(v) ? v.join(" ") : typeof v === "boolean" ? (v ? "开启" : "关闭") : String(v);
   function el(tag, text, cls) {
@@ -42,11 +47,11 @@ document.addEventListener("DOMContentLoaded", () => {
   function feedback() {
     const rows=changes();
     const editedInputs=[...rows.map(([,r])=>r.input),...copies.changed().map(([,r])=>r.el)];
-    const count=editedInputs.length;
+    const count=editedInputs.length+Number(routes.dirty());
     const editedRows=new Set(editedInputs.map(input=>input.closest(".tuning-row")));
     for(const row of form.querySelectorAll(".tuning-row"))row.classList.toggle("is-edited",editedRows.has(row));
     for(const group of groups.values()){
-      const pending=editedInputs.filter(input=>group.contains(input)).length;
+      const pending=editedInputs.filter(input=>group.contains(input)).length+Number(routes.dirty()&&group===groups.get("地区、运营商与时段"));
       const summary=group.querySelector("summary");
       let note=summary.querySelector(".tuning-pending");
       if(pending){
@@ -54,14 +59,15 @@ document.addEventListener("DOMContentLoaded", () => {
         note.textContent=pending+" 项待保存";
       }else if(note)note.remove();
     }
-    const blocked=(rows.length && (conflict||stale)) || copies.blocked();
+    const blocked=(rows.length && (conflict||stale)) || copies.blocked() || routes.blocked();
     save.disabled=busy || Boolean(blocked) || !count;
     if (blocked) status.textContent="服务器配置已变化。草稿已保留，请记录修改后重新载入。";
     else if (count) status.textContent=count+" 项待保存。"+((rows.some(([,r])=>r.f.apply==="restart") || (rows.some(([k])=>k.startsWith("retransmit_dscp.")) && !read(controls.get("retransmit_dscp.enabled")) && read(controls.get("retransmit_dscp.dscp_value"))>0))?"应用时将重载 Skyline；等待现有连接排空可能需要约 1 分钟。":"");
     else status.textContent="当前没有待保存修改。";
   }
   function createRow(k,f,data) {
-    const g=groupFor(f.category);
+    const g=k==="redundancy.enabled"?document.getElementById("fullstream-gate"):
+      k.startsWith("redundancy.")?document.getElementById("fullstream-daemon"):groupFor(f.category);
     const row=el("div",undefined,"tuning-row"), left=el("div"), right=el("div");
     const label=el("label",f.label), help=el("p",f.help,"tuning-help");
     const id="tune-"+k.replaceAll(".","-");label.htmlFor=id;
@@ -115,6 +121,7 @@ document.addEventListener("DOMContentLoaded", () => {
       }
       r.meta.textContent="运行值　"+show(data.live[k])+"\n已保存　"+show(data.saved[k]);
     }
+    copies.updateForm();
     const stats=data.rto_stats||{};
     document.getElementById("tuning-info").textContent="内核 "+data.kernel+" · Skyline "+(data.enabled?"运行中":"已停用")+" · RACK hook "+(data.hook?"可用":"缺失，early-loss 仅观测")+" · RTO 下限应用/拒绝 "+(stats.applied??0)+"/"+(stats.rejected??0)+" · "+new Date(data.time*1000).toLocaleTimeString()+" 更新，展开时每 15 秒刷新。";
 
@@ -136,19 +143,19 @@ document.addEventListener("DOMContentLoaded", () => {
       if(!info.textContent.startsWith("读取失败"))info.textContent=latest?"读取失败，上次读取："+info.textContent:"读取失败："+e.message;
       throw e;
     });
-    const outcomes=await Promise.allSettled([normal,copies.refresh(reset)]);
+    const outcomes=await Promise.allSettled([normal,copies.refresh(reset),routes.refresh(reset)]);
     busy=false;form.inert=false;feedback();
-    const errors=outcomes.flatMap((result,index)=>result.status==="rejected"?[(index?"冗余与 fq":"Skyline")+"读取失败："+result.reason.message]:[]);
+    const errors=outcomes.flatMap((result,index)=>result.status==="rejected"?[(["Skyline","冗余与 fq","线路规则"][index])+"读取失败："+result.reason.message]:[]);
     if(errors.length)status.textContent=errors.join("；");
   }
-  form.before(el("p","建议起测值用于对照。输入框显示可编辑值，下方列出运行值和已保存值。自测时固定协议、并发数和下载量，每次只改一项。RTT 是往返时间，P95 表示约 95% 的延迟样本低于或等于该值。","tuning-note"));
+
   panel.addEventListener("toggle",()=>{
     clearInterval(timer);
     if(panel.open){refresh();timer=setInterval(()=>refresh(),15000);}
   });
   document.addEventListener("visibilitychange",()=>{if(!document.hidden)refresh();});
   document.getElementById("tuning-refresh").onclick=()=>{
-    if(!(changes().length+copies.changed().length)||confirm("放弃未保存的编辑并读取最新配置？"))refresh(true);
+    if(!(changes().length+copies.changed().length+Number(routes.dirty()))||confirm("放弃未保存的编辑并读取最新配置？"))refresh(true);
   };
   form.addEventListener("input",feedback);
   form.addEventListener("invalid",e=>{
@@ -173,16 +180,21 @@ document.addEventListener("DOMContentLoaded", () => {
           render(data,true);
         }catch(err){if(err.status===409)conflict=true;throw err;}
       }
+      const routingChanged=routes.dirty();
+      if(routingChanged){
+        if(Object.keys(edits).length)applied+=" Skyline 参数已保存。";
+        await routes.apply(key.value);
+      }
       feedback();
       status.textContent="已保存并核对服务器运行值。";
-      if(Object.keys(edits).length && ("redundancy.enabled" in edits || "redundancy.delay_ms" in edits || Object.keys(edits).some(k=>controls.get(k)?.f.apply==="restart"))) {
+      if(routingChanged || ("redundancy.enabled" in edits || "redundancy.delay_ms" in edits || Object.keys(edits).some(k=>controls.get(k)?.f.apply==="restart"))) {
         try {await copies.refresh(false);}
         catch {status.textContent+=" 全程冗余状态暂未刷新。";}
       }
     } catch(err){status.textContent=applied+"保存未完成："+err.message;}
     finally{
       busy=false;form.inert=false;
-      save.disabled=Boolean((changes().length&&(conflict||stale)) || copies.blocked() || !(changes().length+copies.changed().length));
+      save.disabled=Boolean((changes().length&&(conflict||stale)) || copies.blocked() || routes.blocked() || !(changes().length+copies.changed().length+Number(routes.dirty())));
     }
   });
 }, {once:true});
