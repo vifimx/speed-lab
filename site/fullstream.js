@@ -75,7 +75,7 @@ window.createFullstreamSettings = function(groupFor, api) {
   const options=node("div");base.append(options);
   field(options,"probe","自动策略","实时反馈会独立调整普通包、重传包的份数与副本间隔。两种兼容策略使用手动间隔表，适合复现旧配置。","");
   field(options,"minimum","普通包最低份数","没有线路起点时由此起步。排队、窗口受限等保护条件可临时降到 1 份。","建议起测 1 份。");
-  field(options,"factor","普通包固定份数","1 份只发原包。先比较 1、2 份，再用同样大小的下载判断扩大范围的收益。","");
+  field(options,"factor","普通包固定份数","1 份只发原包。重传设为跟随时，TCP 判定需要重传仍会再发一次。拥塞控制和发包节奏继续按服务器当前配置运行。先比较 1、2 份，再用同样大小的下载判断扩大范围的收益。","");
   field(options,"rt_retry_minimum","重传包最低份数","实时策略中，常规观测窗口的重传包下限。排队保护及并发上限可进一步降档。","建议起测 1 份。");
   inputs.get("rt_retry_minimum").el.min="1";
   field(options,"retrans_factor","重传包固定份数","固定模式或兼容策略填 0，重传跟随普通包。实时策略填 0，共用普通包上限，两类包仍分开调节。","");
