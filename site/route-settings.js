@@ -19,6 +19,12 @@ window.createRouteSettings = function(box,api,feedback,getLive){
     input.addEventListener("input",()=>change(type==="checkbox"?input.checked:input.value,input));
     label.append(input);parent.append(label);return input;
   }
+  function pick(parent,text,items,value,change){
+    const label=make("label",text),sel=make("select");
+    for(const [k,v] of Object.entries(items))sel.add(new Option(v,k));
+    sel.value=value;sel.oninput=()=>change(sel.value);
+    label.append(sel);parent.append(label);return sel;
+  }
   const clock=n=>n==null?"":String(Math.floor(n%1440/60)).padStart(2,"0")+":"+String(n%60).padStart(2,"0");
   const minute=s=>s?Number(s.slice(0,2))*60+Number(s.slice(3,5)):null;
   function names(){
@@ -40,7 +46,7 @@ window.createRouteSettings = function(box,api,feedback,getLive){
       const week=r.days===127?"":days.filter((_,i)=>r.days & (1<<i)).map(d=>"周"+d).join(" ");
       summary.textContent=(parts.join(" + ")||"默认")+" · "+(week?week+" ":"")+
         (r.start==null&&r.end==null?"全天":(clock(r.start)||"…")+"–"+(clock(r.end)||"…"))+
-        (r.start!=null&&r.end!=null&&r.start>r.end?"（跨午夜）":"");
+        (r.start!=null&&r.end!=null&&r.start>r.end?"（跨午夜）":"")+({auto:" · 仅自动",fixed:" · 仅固定"}[r.use]||"");
     }
     caption();const grid=make("div","","route-fields");card.append(grid);
     for(const d of ["region","isp"])nameInput(grid,r,d);
@@ -52,6 +58,9 @@ window.createRouteSettings = function(box,api,feedback,getLive){
     }
     binds(grid,"开始（北京）","time",clock(r.start),v=>r.start=minute(v));
     binds(grid,"结束（北京）","time",clock(r.end),v=>r.end=minute(v));
+    pick(grid,"适用模式",{both:"固定和自动",auto:"仅作自动起点",fixed:"仅用于固定"},r.use||"both",v=>{
+      if(v==="both")delete r.use;else r.use=v;
+    });
     const week=make("div","","route-days");week.setAttribute("aria-label","起始日");card.append(week);
     days.forEach((d,i)=>binds(week,"周"+d,"checkbox",!!(r.days & 1<<i),yes=>{
       r.days=yes?r.days|(1<<i):r.days&~(1<<i);
@@ -95,16 +104,18 @@ window.createRouteSettings = function(box,api,feedback,getLive){
     for(const d of ["region","isp"])nameInput(grid,criteria,d);
     const now=new Intl.DateTimeFormat("sv-SE",{timeZone:"Asia/Shanghai",dateStyle:"short",timeStyle:"short"}).format(new Date()).replace(" ","T");
     const when=binds(grid,"北京时间","datetime-local",now,()=>{});
+    const modePick=pick(grid,"预览模式",{current:"当前服务器模式",fixed:"固定",auto:"自动"},"current",()=>{});
     const output=make("output","","route-result");output.setAttribute("aria-live","polite");
     test.append(action("预览匹配",async()=>{
       const dt=new Date(when.value+"Z");if(!Number.isFinite(+dt)){output.textContent="请填写要预览的北京时间。";return;}
       const minute=((dt.getUTCDay()+6)%7)*1440+dt.getUTCHours()*60+dt.getUTCMinutes();
       try{
-        const result=await api("/settings-api/skyline?view=route-preview",{method:"POST",headers:{"Content-Type":"application/json"},
-          body:JSON.stringify({config:draft,address:address.value.trim(),...criteria,minute})});
         const data=getLive();
         if(!data)throw Error("尚未读到全局发包策略，请重新载入设置。");
-        const p=data.live, auto=p.mode==="auto";
+        const p=data.live, mode=modePick.value==="current"?(p.mode==="auto"?"auto":"fixed"):modePick.value;
+        const auto=mode==="auto";
+        const result=await api("/settings-api/skyline?view=route-preview",{method:"POST",headers:{"Content-Type":"application/json"},
+          body:JSON.stringify({config:draft,address:address.value.trim(),...criteria,minute,mode})});
         const raw=result.fields;
         const ordinary=raw.data_factor??(auto?p.minimum:p.factor)??1;
         const clamp=(v,lo,hi)=>Math.max(lo,Math.min(v,hi));
@@ -125,8 +136,8 @@ window.createRouteSettings = function(box,api,feedback,getLive){
           else if(k==="retry_factor")value=retry;
           if(k.endsWith("gap")){
             const factor=k==="data_gap"?normal:retry;
-            value=value!=null?(value/1000)+" ms":factor===1?"当前没有副本":auto?"按连接 RTT 估算":manualGap(factor);
-          }else value+=" 份";
+            value=value!=null?(value/1000)+" ms"+(factor===1?"（1 份时没有副本）":""):factor===1?"当前没有副本":auto?"按连接 RTT 估算":manualGap(factor);
+          }else value+=" 份"+(auto && raw[k]!=null && raw[k]!==Number.parseInt(value)?"（规则 "+raw[k]+"，受全局上下限约束）":"");
           return title+"　"+value+"（"+source+"）";
         });
         const use=!data?.enabled?"冗余总开关关闭":p.mode==="original"?"当前仅复制首段":!draft.enabled?"草稿未启用线路规则":"按草稿预览"+(auto?"自动起点":"固定值");
