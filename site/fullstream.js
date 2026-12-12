@@ -220,8 +220,8 @@ window.createFullstreamSettings = function(groupFor, api) {
       id === "min_segments" ? " 段" : id === "down_windows" ? " 个窗口" : "";
     return value / scale + unit;
   }
-  function isRealtime(mode,probe) {
-    return mode==="auto" && (probe===2 || latest?.routes_enabled);
+  function isRealtime(mode,probe,state=latest) {
+    return mode==="auto" && (probe===2 || (state?.routes_auto??state?.routes_enabled));
   }
   function rememberLive(){
     const p=latest?.live;
@@ -252,7 +252,7 @@ window.createFullstreamSettings = function(groupFor, api) {
     option.textContent="实时自动 · 普通 "+p.minimum+"～"+p.factor+" 份，重传最多 "+(p.retrans_factor||p.factor)+" 份";
     inputs.get("factor").el.closest(".tuning-row").querySelector("label").textContent=mode==="auto"?"普通包份数上限":"普通包固定发送份数";
     inputs.get("retrans_factor").el.closest(".tuning-row").querySelector("label").textContent=live?"重传包份数上限（0 共用普通包上限）":"重传包固定份数（0 跟随普通包）";
-    if(live && latest.routes_enabled)autoState.textContent="线路规则启用时使用实时调节";
+    if(live && (latest.routes_auto??latest.routes_enabled))autoState.textContent="线路规则启用时使用实时调节";
   }
   inner.addEventListener("input",()=>{strategy.value="custom";updateForm();});
   function values() {
@@ -320,8 +320,9 @@ window.createFullstreamSettings = function(groupFor, api) {
     else if (mode === "fixed") {
       details.unshift("普通数据发 "+factor+" 份，重传"+(data.live.retrans_factor?"发 "+data.live.retrans_factor+" 份":"跟随普通数据"));
     }
-    if(data.routes_enabled && mode!=="original") details.push("线路规则可覆盖每条连接的起点");
-    headline.textContent = summary(data)+(data.routes_enabled && mode!=="original"?" · 默认":"");
+    const scoped=mode==="fixed"?(data.routes_fixed??data.routes_enabled):mode==="auto"&&(data.routes_auto??data.routes_enabled);
+    if(scoped) details.push("线路规则可覆盖每条连接的起点");
+    headline.textContent = summary(data)+(scoped?" · 默认":"");
     info.textContent = details.join(" · ")+" · "+new Date().toLocaleTimeString()+" 读取";
     queueValue.textContent = "fq 单流 "+data.live.fq_limit+" 包";
     queueInfo.textContent = data.queues+" 个配置的 fq 叶队列，每队列总容量 "+data.fq_max+" 包。网卡"+(data.max_channels?"当前 "+data.live.channels+" 对，最多 "+data.max_channels+" 对。":"未报告可调队列数。");
@@ -353,7 +354,7 @@ window.createFullstreamSettings = function(groupFor, api) {
 
   function describeRealtime(data,previous){
     const all=data.rt_totals;
-    if(!all || !isRealtime(data.live.mode,data.live.probe) || !data.enabled)return "";
+    if(!all || !isRealtime(data.live.mode,data.live.probe,data) || !data.enabled)return "";
     const old=data.program===previous?.program?previous.rt_totals:{};
     const delta=k=>Math.max(0,(all[k]||0)-(old?.[k]||0));
     const describe=(prefix,name)=>{
