@@ -229,7 +229,9 @@ async def transfer_socket(request):
         await asyncio.gather(previous, return_exceptions=True)
     if lane in run.transfers or run.ending:
         raise web.HTTPConflict()
-    ws = web.WebSocketResponse(compress=False, max_msg_size=MiB + 1, heartbeat=20)
+    # A download can keep the writer busy for longer than a heartbeat. aiohttp
+    # processes pongs in receive(), which resumes after the block is sent.
+    ws = web.WebSocketResponse(compress=False, max_msg_size=MiB + 1)
     await ws.prepare(request)
     current = asyncio.current_task()
     run.transfers[lane] = current
