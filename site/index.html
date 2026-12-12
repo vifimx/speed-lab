@@ -3,15 +3,15 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>VPS · 网络测速</title>
-<link rel="stylesheet" href="/diagnostics.css?v=context-settings-4">
+<link rel="stylesheet" href="/diagnostics.css?v=transport-settings-5">
 <script src="/transports.js" defer></script>
-<script src="/telemetry.js?v=tcp-window-1" defer></script>
-<script src="/diagnostics.js?v=context-settings-4" defer></script>
-<link rel="stylesheet" href="/tuning.css?v=context-settings-4">
-<script defer src="/copy-schedule.js?v=context-settings-4"></script>
-<script defer src="/fullstream.js?v=context-settings-4"></script>
-<script defer src="/route-settings.js?v=context-settings-4"></script>
-<script defer src="/tuning.js?v=context-settings-4"></script>
+<script src="/telemetry.js?v=transfer-accounting-2" defer></script>
+<script src="/diagnostics.js?v=transport-settings-5" defer></script>
+<link rel="stylesheet" href="/tuning.css?v=transport-settings-5">
+<script defer src="/copy-schedule.js?v=transport-settings-5"></script>
+<script defer src="/fullstream.js?v=transport-settings-5"></script>
+<script defer src="/route-settings.js?v=transport-settings-5"></script>
+<script defer src="/tuning.js?v=transport-settings-5"></script>
 <main>
   <header class="heading">
     <div><h1>VPS 网络测速</h1></div>
@@ -78,6 +78,7 @@
     <h3>测速期间监控</h3>
     <label>查看记录 <select id="monitor-history"></select></label>
     <p id="monitor-summary" role="status">开始测速后自动采样。</p>
+    <p id="monitor-traffic" hidden></p>
     <div id="monitor-advice" aria-label="本轮调参建议"></div>
     <details id="monitor-plot-section"><summary>指标趋势</summary>
       <label>绘图指标 <select id="monitor-metric"></select></label>

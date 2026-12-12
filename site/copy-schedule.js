@@ -24,11 +24,24 @@ window.createCopySchedule = function(box, node, inherited) {
   box.append(header,single,stepsBox);
   let drafts={}, shown=0, max=0, status;
   const equal=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
-  function setMax(n){
-    if(n===max)return;
-    max=n;
-    select.replaceChildren();
-    for(let i=1;i<=max;i++)select.add(new Option(i+" 倍 · "+(i-1)+" 个副本",String(i)));
+  let optionsKey="";
+  function setContext(mode,factor,retry,minimum,scoped){
+    if(!max || !status)return;
+    const choices=[];
+    for(let n=2;n<=max;n++){
+      const ordinary=mode==="auto"?minimum<=n && n<=factor:n===factor;
+      const retryOnly=retry===n || (!retry && ordinary);
+      if(ordinary || retryOnly || scoped){
+        const label=[ordinary?"普通包":"",retryOnly?"重传包":""].filter(Boolean).join("、") || "线路可用";
+        choices.push([n,n+" 份 · "+label]);
+      }
+    }
+    const key=JSON.stringify(choices);
+    if(key===optionsKey && (!choices.length || choices.some(([n])=>String(n)===select.value)))return;
+    optionsKey=key;
+    select.replaceChildren(...choices.map(([n,label])=>new Option(label,String(n))));
+    const target=choices.some(([n])=>n===shown)?shown:choices.some(([n])=>n===factor)?factor:choices[0]?.[0];
+    if(target)draw(target);
   }
   function rows(n){return drafts[n] ?? Array.from({length:n-1},()=>[null,0]);}
   function read(){
@@ -95,7 +108,7 @@ window.createCopySchedule = function(box, node, inherited) {
     preview();
   }
   function choose(n,open=false){
-    if(!Number.isInteger(n) || n<1 || n>max)return;
+    if(!Number.isInteger(n) || ![...select.options].some(o=>o.value===String(n)))return;
     if(open)box.open=true;
     if(n!==shown)draw(n);
   }
@@ -104,7 +117,7 @@ window.createCopySchedule = function(box, node, inherited) {
   function sync(data,reset){
     const initial=!status;
     const switched=status && status.live.factor!==data.live.factor;
-    status=data;setMax(data.max_factor);
+    status=data;max=data.max_factor;
     if(reset){
       const saved=data.live.schedules ?? {};
       const n=initial || switched ? Math.max(1,Math.min(max,data.live.factor)) : shown;
@@ -114,5 +127,5 @@ window.createCopySchedule = function(box, node, inherited) {
     }
     preview();
   }
-  return {el:select,meta,read,valid,sync,choose,preview,equals:equal};
+  return {el:select,meta,read,valid,sync,choose,setContext,preview,equals:equal};
 };

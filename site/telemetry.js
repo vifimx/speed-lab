@@ -71,14 +71,26 @@ const serverMonitor = (() => {
       p.cwnd=representative.cwnd??null;
       p.rwnd=Number.isFinite(representative.snd_wnd)?representative.snd_wnd/1024:null;
     }
+    p.tcpRetransObserved=sent>0?retrans:null;
     p.flowRetrans=scaled(retrans,sent,100);p.rwndLimit=scaled(recvLimited,busy,100);p.sndLimit=scaled(sendLimited,busy,100);
     return p;
   }
   async function config(signal) {
-    const response=await fetch("/settings-api/skyline?view=monitor",{cache:"no-store",signal:AbortSignal.any([signal,AbortSignal.timeout(4500)])});
-    if(!response.ok) throw Error("读取配置失败");
-    const {revision,live,kernel,hook,time}=await response.json();
-    return {revision,live,kernel,hook,time};
+    const options={cache:"no-store",signal:AbortSignal.any([signal,AbortSignal.timeout(6000)])};
+    async function read(view){
+      const res=await fetch("/settings-api/skyline?view="+view,options);
+      if(!res.ok)throw Error("读取配置失败");
+      return res.json();
+    }
+    const [main,policy]=await Promise.all([read("monitor"),read("multicopy").catch(()=>null)]);
+    const {kernel,hook,time}=main, live={...main.live};
+    if(policy){
+      for(const [k,v] of Object.entries(policy.live))if(k!=="schedules")live["fullstream."+k]=v;
+      live["fullstream.schedules"]=JSON.stringify(policy.live.schedules);
+      live["线路规则适用于当前策略"]=policy.routes_current??null;
+    }
+    return {revision:main.revision,policyRevision:policy?.revision,routeGeneration:policy?.routes_generation,
+      live,kernel,hook,time,copyId:policy?.copy_counter_id,copyBytes:policy?.copy_bytes_total,txBytes:policy?.interface_tx_bytes};
   }
   async function collect(r, signal, token) {
     const m=r.server.monitor;
@@ -121,6 +133,7 @@ const serverMonitor = (() => {
     if(r.error) add("本轮提前结束（"+r.error+"），以下只依据已完成的采样。");
     if(m.changed) {add("测试前后配置版本不同，请在固定一组参数后复测。");return rules;}
     if(!m.config) add("本轮未读到起始配置，无法给出基于当前值的目标值。");
+    if(m.policyUnchecked) add("本轮有一次未读到发包策略或线路规则，只核对了两次都能读取的配置。");
     if(!m.endRevision) add("未能核对结束时配置，复测时请确认参数一致。");
     if(m.interruptions) add("监控连接中断过 "+m.interruptions+" 次，缺口不参与判断。");
     if(m.samples.some(p=>p.transport==="HTTP")) add("本轮监控使用过备用 HTTP 请求，HTTP/1.1 满并发时采样可能排队。");
@@ -200,11 +213,26 @@ const serverMonitor = (() => {
     shown=m;
     const last=m.samples.at(-1);
     $("monitor-summary").textContent=(m.done?"已记录":"采集中")+" · "+m.samples.length+" 个样本"+(m.done&&m.test?" · "+m.protocol+" · 下载 "+fmt(m.test.mib)+" MiB · 平均 "+fmt(m.test.mbps)+" Mbps":last?" · "+labels[last.phase]+" · CPU "+fmt(last.cpu)+"% · 网卡发送 "+fmt(last.tx)+" Mbps":"");
+    const note=$("monitor-traffic");
+    if(note){
+      const before=m.config,after=m.endCounters;
+      const tx=interval(before,after,"txBytes");
+      const copies=before?.copyId!=null&&before.copyId===after?.copyId?interval(before,after,"copyBytes"):null;
+      const tcp=m.samples.map(p=>p.tcpRetransObserved).filter(Number.isFinite);
+      note.hidden=!m.done || (tx===null&&copies===null&&!tcp.length);
+      if(!note.hidden){
+        const parts=[];
+        if(tx!==null)parts.push("整机网卡出口 "+fmt(tx/1048576)+" MiB");
+        if(copies!==null)parts.push("整机已提交的主动副本 "+fmt(copies/1048576)+" MiB");
+        if(tcp.length)parts.push("匹配连接采样到的 TCP 重传 "+fmt(tcp.reduce((x,y)=>x+y,0)/1048576)+" MiB");
+        note.textContent=parts.join(" · ")+"。网卡覆盖本轮起止间的所有出口流量。TCP 重传只累计相邻样本能匹配的连接。各项口径不同，请分别比较。";
+      }
+    }
     $("monitor-download").disabled=!m.done;
     if($("monitor-config-section").open && $("monitor-config").dataset.version!==m.startedAt+String(m.done)+String(!!m.config)) {
       const values=m.config?.live||{};
       table("monitor-config",["参数","测速开始时","结束时"],Object.entries(values).map(([k,v])=>[k,String(v),
-        m.changed?String(m.endConfig.live[k]):m.endRevision?"相同":"未核对"]));
+        (k.startsWith("fullstream.")||k==="线路规则适用于当前策略")&&m.policyUnchecked?"未核对":m.changed?String(m.endConfig.live[k]??"—"):m.endRevision?"相同":"未核对"]));
       $("monitor-config").dataset.version=m.startedAt+String(m.done)+String(!!m.config);
     }
     draw(m);

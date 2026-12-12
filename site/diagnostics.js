@@ -601,8 +601,11 @@ $("controls").addEventListener("submit",async event => {
     const m=r.server.monitor;
     const finalConfig=await serverMonitor.config(new AbortController().signal).catch(()=>null);
     m.endRevision=finalConfig?.revision??null;
-    m.changed=Boolean(m.config&&finalConfig&&m.config.revision!==finalConfig.revision);
+    const revisions=["revision","policyRevision","routeGeneration"];
+    m.changed=revisions.some(k=>m.config?.[k]!=null&&finalConfig?.[k]!=null&&m.config[k]!==finalConfig[k]);
+    m.policyUnchecked=revisions.slice(1).some(k=>m.config?.[k]==null || finalConfig?.[k]==null);
     if(m.changed) m.endConfig=finalConfig;
+    if(finalConfig) m.endCounters={copyId:finalConfig.copyId,copyBytes:finalConfig.copyBytes,txBytes:finalConfig.txBytes};
     serverMonitor.finish(r);
     remember(r);
     $("export").disabled = false;

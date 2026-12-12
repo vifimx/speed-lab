@@ -22,7 +22,8 @@ document.addEventListener("DOMContentLoaded", () => {
     return groups.get(category);
   }
   const copies=window.createFullstreamSettings(groupFor,api);
-  const routes=window.createRouteSettings(groupFor("地区、运营商与时段"),api,feedback,copies.current);
+  const routes=window.createRouteSettings(groupFor("地区、运营商与时段"),api,feedback,copies.current,copies.draft);
+  document.getElementById("fullstream-rule-preview").onclick=()=>routes.openPreview().catch(err=>{status.textContent=err.message;});
   const same = (a,b) => JSON.stringify(a) === JSON.stringify(b);
   const show = v => v == null ? "系统管理" : Array.isArray(v) ? v.join(" ") : typeof v === "boolean" ? (v ? "开启" : "关闭") : String(v);
   function el(tag, text, cls) {
@@ -42,9 +43,11 @@ document.addEventListener("DOMContentLoaded", () => {
     return Number(val);
   }
   function changes() {
-    return [...controls].filter(([,r])=>!same(read(r),r.base));
+    return [...controls].filter(([,r])=>!r.input.disabled && !same(read(r),r.base));
   }
   function feedback() {
+    copies.showImpact(routes.impact());
+    routes.modeChanged?.();
     const rows=changes();
     const editedInputs=[...rows.map(([,r])=>r.input),...copies.changed().map(([,r])=>r.el)];
     const count=editedInputs.length+Number(routes.dirty());
@@ -157,7 +160,10 @@ document.addEventListener("DOMContentLoaded", () => {
   document.getElementById("tuning-refresh").onclick=()=>{
     if(!(changes().length+copies.changed().length+Number(routes.dirty()))||confirm("放弃未保存的编辑并读取最新配置？"))refresh(true);
   };
-  form.addEventListener("input",feedback);
+  form.addEventListener("input",e=>{
+    if(e.target.id==="tune-redundancy-delay_ms")copies.updateForm();
+    feedback();
+  });
   form.addEventListener("invalid",e=>{
     for(let group=e.target.closest("details");group;group=group.parentElement?.closest("details"))group.open=true;
   },true);
